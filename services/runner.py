@@ -154,9 +154,21 @@ class TaskRunner:
                 self.reason = f"{MAX_CONSEC_FAIL} consecutive step failures — check the Task Configuration, then Resume."
                 self.ctl.pause()
                 return "paused"
+            if speed.get_pause():
+                async with session_scope() as s:
+                    more = await s.scalar(select(TaskResult.id).where(
+                        TaskResult.task_id == self.tid, TaskResult.status == "pending").limit(1))
+                if more:
+                    await self._row_pause()
             await asyncio.sleep(speed.scale(config.ROW_DELAY))
 
     # ---------- helpers ----------
+    async def _row_pause(self) -> None:
+        """Wait the exact Row Pause seconds between rows; Stop interrupts it."""
+        end = time.monotonic() + speed.get_pause()
+        while time.monotonic() < end and not self.ctl.stop:
+            await asyncio.sleep(0.5)
+
     async def _release(self, res_id: int, submitted: bool) -> None:
         async with session_scope() as s:
             r = await s.get(TaskResult, res_id)

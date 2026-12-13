@@ -35,11 +35,13 @@ async def st_menu(cb: CallbackQuery):
             "<b>🛠 System</b>\n"
             f"🗄 Database: {db}\n📏 Max Excel size: {config.MAX_FILE_MB} MB\n"
             f"⚡ Speed: <b>{speed.get()}x</b>\n"
+            f"⏸ Row pause: <b>{_fmt_pause(speed.get_pause())}</b>\n"
             f"⏱ Step timeout: {config.STEP_TIMEOUT}s\n"
             f"⏳ Step delay: {speed.scale(config.STEP_DELAY):.2f}s\n"
             f"🔁 Row delay: {speed.scale(config.ROW_DELAY):.2f}s\n\n"
             "<i>1x delays are set in the .env file.</i>")
     await show(cb, text, kb([btn(f"⚡ Speed Control  ·  {speed.get()}x", "st:sp")],
+                            [btn(f"⏸ Row Pause  ·  {_fmt_pause(speed.get_pause())}", "st:rp")],
                             [btn("🐞 Error Logs", "st:err")], nav()))
 
 
@@ -95,4 +97,45 @@ async def st_speed_set(cb: CallbackQuery):
     n = speed.set_level(int(cb.data.rsplit(":", 1)[1]))
     audit(cb.from_user.id, "speed_set", f"{n}x")
     text, markup = _speed_screen()
+    await show(cb, text, markup)
+
+
+PAUSE_PRESETS = (0, 10, 20, 30, 40, 50, 60, 90, 120)
+
+
+def _fmt_pause(n: int) -> str:
+    return "Off" if not n else f"{n}s"
+
+
+def _pause_screen():
+    cur = speed.get_pause()
+    text = (head("⏸", "Row Pause", "Wait between rows") +
+            f"Current: <b>{_fmt_pause(cur)}</b>\n\n"
+            "After a row is finished, the bot waits this many seconds before starting the next row "
+            "(<code>/start</code>).\n\n"
+            "<i>Exact seconds — not changed by Speed. Stop works during the wait. "
+            "No wait after the last row.</i>")
+    labels = [btn(f"✅ {_fmt_pause(n)}" if n == cur else _fmt_pause(n), f"st:rp:v:{n}") for n in PAUSE_PRESETS]
+    return text, kb(labels[:5], labels[5:], [btn("➖ 5s", "st:rp:a:-5"), btn("➕ 5s", "st:rp:a:5")], nav("st"))
+
+
+@router.callback_query(F.data == "st:rp")
+async def st_pause(cb: CallbackQuery):
+    text, markup = _pause_screen()
+    await show(cb, text, markup)
+
+
+@router.callback_query(F.data.regexp(r"^st:rp:v:\d{1,3}$"))
+async def st_pause_set(cb: CallbackQuery):
+    n = speed.set_pause(int(cb.data.rsplit(":", 1)[1]))
+    audit(cb.from_user.id, "row_pause_set", f"{n}s")
+    text, markup = _pause_screen()
+    await show(cb, text, markup)
+
+
+@router.callback_query(F.data.regexp(r"^st:rp:a:-?\d{1,3}$"))
+async def st_pause_adjust(cb: CallbackQuery):
+    n = speed.set_pause(speed.get_pause() + int(cb.data.rsplit(":", 1)[1]))
+    audit(cb.from_user.id, "row_pause_set", f"{n}s")
+    text, markup = _pause_screen()
     await show(cb, text, markup)
