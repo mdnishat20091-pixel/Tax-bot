@@ -1,0 +1,54 @@
+"""Access control. Only authorized users (admins / enabled members) can use the bot."""
+from aiogram import BaseMiddleware
+from aiogram.types import CallbackQuery, Message
+from sqlalchemy import select
+
+import config
+from database import session_scope
+from models import Admin, Member, utcnow
+
+ALL_PERMS = {"admin", "upload", "sessions", "task", "history"}
+
+
+class AuthMiddleware(BaseMiddleware):
+    async def __call__(self, handler, event, data):
+        user = data.get("event_from_user")
+        if user is None:
+            return await handler(event, data)
+        perms: set = set()
+        async with session_scope() as s:
+            is_admin = user.id in config.ADMIN_IDS or bool(
+                await s.scalar(select(Admin.id).where(Admin.user_id == user.id)))
+            if is_admin:
+                perms = set(ALL_PERMS)
+            else:
+                m = await s.scalar(select(Member).where(Member.user_id == user.id))
+                if m and m.is_enabled:
+                    perms = {p for p in m.permissions.split(",") if p} - {"admin"}
+                    m.last_active_at = utcnow()
+                    m.activity_count = (m.activity_count or 0) + 1
+        if not perms:
+            text = f"⛔ <b>Access denied</b>\nYou are not authorized to use this bot.\nYour ID: <code>{user.id}</code>"
+            if isinstance(event, CallbackQuery):
+                await event.answer("⛔ Access denied", show_alert=True)
+            elif isinstance(event, Message):
+                await event.answer(text)
+            return None
+        data["perms"] = perms
+        return await handler(event, data)
+
+
+class RequirePerm(BaseMiddleware):
+    """Router-level permission gate."""
+
+    def __init__(self, perm: str):
+        self.perm = perm
+
+    async def __call__(self, handler, event, data):
+        if self.perm in data.get("perms", set()):
+            return await handler(event, data)
+        if isinstance(event, CallbackQuery):
+            await event.answer("⛔ You don't have permission for this.", show_alert=True)
+        elif isinstance(event, Message):
+            await event.answer("⛔ You don't have permission for this.")
+        return None

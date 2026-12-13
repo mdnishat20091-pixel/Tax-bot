@@ -1,0 +1,164 @@
+"""SQLAlchemy models — 11 tables with foreign keys."""
+from datetime import datetime, timezone
+
+from sqlalchemy import (BigInteger, Boolean, DateTime, Float, ForeignKey, Index,
+                        Integer, String, Text, UniqueConstraint)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Admin(Base):
+    __tablename__ = "admins"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Member(Base):
+    __tablename__ = "members"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    name: Mapped[str] = mapped_column(String(128), default="")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    permissions: Mapped[str] = mapped_column(String(100), default="upload,task,history")
+    added_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_active_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    activity_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class TelegramSession(Base):
+    __tablename__ = "telegram_sessions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    phone: Mapped[str] = mapped_column(String(32), unique=True)
+    label: Mapped[str] = mapped_column(String(128), default="")
+    session_enc: Mapped[str] = mapped_column(Text, default="")  # Fernet-encrypted
+    status: Mapped[str] = mapped_column(String(20), default="connected")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_checked: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class TargetBot(Base):
+    __tablename__ = "target_bots"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TaskConfiguration(Base):
+    __tablename__ = "task_configurations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    target_bot_id: Mapped[int] = mapped_column(ForeignKey("target_bots.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(128))              # Task Name button
+    description: Mapped[str] = mapped_column(Text, default="")
+    menu_label: Mapped[str] = mapped_column(String(128))        # Task menu button
+    task_type_label: Mapped[str] = mapped_column(String(128))   # Task type button
+    final_option_label: Mapped[str] = mapped_column(String(128))
+    col_a: Mapped[str] = mapped_column(String(3), default="A")
+    col_b: Mapped[str] = mapped_column(String(3), default="B")
+    success_keywords: Mapped[str] = mapped_column(Text, default="")
+    fail_keywords: Mapped[str] = mapped_column(Text, default="")
+    review_keywords: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ExcelFile(Base):
+    __tablename__ = "excel_files"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    stored_path: Mapped[str] = mapped_column(String(500))
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    sheets: Mapped[str] = mapped_column(Text, default="")  # newline separated
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    uploaded_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ExcelRow(Base):
+    __tablename__ = "excel_rows"
+    __table_args__ = (Index("ix_excel_rows_file_sheet", "excel_file_id", "sheet_name"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    excel_file_id: Mapped[int] = mapped_column(ForeignKey("excel_files.id", ondelete="CASCADE"))
+    sheet_name: Mapped[str] = mapped_column(String(255))
+    row_number: Mapped[int] = mapped_column(Integer)
+    value_a: Mapped[str] = mapped_column(Text, default="")
+    value_b: Mapped[str] = mapped_column(Text, default="")
+    is_valid: Mapped[bool] = mapped_column(Boolean, default=True)
+    error: Mapped[str] = mapped_column(String(255), default="")
+
+
+class TaskSession(Base):
+    __tablename__ = "task_sessions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[int | None] = mapped_column(ForeignKey("telegram_sessions.id", ondelete="SET NULL"), nullable=True)
+    target_bot_id: Mapped[int | None] = mapped_column(ForeignKey("target_bots.id", ondelete="SET NULL"), nullable=True)
+    config_id: Mapped[int | None] = mapped_column(ForeignKey("task_configurations.id", ondelete="SET NULL"), nullable=True)
+    excel_file_id: Mapped[int | None] = mapped_column(ForeignKey("excel_files.id", ondelete="SET NULL"), nullable=True)
+    session_label: Mapped[str] = mapped_column(String(128), default="")
+    bot_username: Mapped[str] = mapped_column(String(64), default="")
+    config_name: Mapped[str] = mapped_column(String(128), default="")
+    excel_name: Mapped[str] = mapped_column(String(255), default="")
+    sheet_name: Mapped[str] = mapped_column(String(255), default="")
+    start_row: Mapped[int] = mapped_column(Integer, default=1)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    current_row: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    last_response: Mapped[str] = mapped_column(Text, default="")
+    run_seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    created_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class TaskResult(Base):
+    __tablename__ = "task_results"
+    __table_args__ = (UniqueConstraint("task_id", "row_number", name="uq_task_row"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("task_sessions.id", ondelete="CASCADE"), index=True)
+    row_number: Mapped[int] = mapped_column(Integer)
+    value_a: Mapped[str] = mapped_column(Text, default="")
+    value_b: Mapped[str] = mapped_column(Text, default="")
+    # pending | processing | success | failed | review | skipped
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    message: Mapped[str] = mapped_column(String(500), default="")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class TaskHistory(Base):
+    __tablename__ = "task_history"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("task_sessions.id", ondelete="CASCADE"), unique=True)
+    bot_username: Mapped[str] = mapped_column(String(64), default="")
+    session_label: Mapped[str] = mapped_column(String(128), default="")
+    excel_name: Mapped[str] = mapped_column(String(255), default="")
+    sheet_name: Mapped[str] = mapped_column(String(255), default="")
+    total_rows: Mapped[int] = mapped_column(Integer, default=0)
+    success_rows: Mapped[int] = mapped_column(Integer, default=0)
+    failed_rows: Mapped[int] = mapped_column(Integer, default=0)
+    review_rows: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_rows: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    duration_seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    final_status: Mapped[str] = mapped_column(String(20), default="")
+
+
+class ErrorLog(Base):
+    __tablename__ = "error_logs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("task_sessions.id", ondelete="SET NULL"), nullable=True)
+    kind: Mapped[str] = mapped_column(String(50))
+    message: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

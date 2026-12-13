@@ -1,0 +1,17 @@
+services:
+  db:
+    image: postgres:16
+    restart: always
+    environment:
+      POSTGRES_USER: taskbot
+      POSTGRES_PASSWORD: strongpassword
+      POSTGRES_DB: taskbot
+    volumes: [pgdata:/var/lib/postgresql/data]
+  bot:
+    build: .
+    restart: always
+    env_file: .env
+    depends_on: [db]
+    volumes: ["./data:/app/data"]
+volumes:
+  pgdata:
