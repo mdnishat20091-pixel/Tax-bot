@@ -19,6 +19,7 @@ import re
 from telethon import errors as tle
 
 import config
+from utils import speed
 
 
 class StopRequested(Exception):
@@ -104,6 +105,7 @@ class Workflow:
 
     async def _wait_change(self, before, what: str, settle: float = 1.5):
         loop = asyncio.get_running_loop()
+        settle = speed.scale(settle)
         end = loop.time() + config.STEP_TIMEOUT
         cur = None
         while loop.time() < end:
@@ -112,12 +114,12 @@ class Workflow:
             if m and self._sig(m) != before:
                 cur = m
                 break
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(speed.scale(1.0))
         if cur is None:
             raise StepTimeout(f"No response after {what}")
         last, stable_until = self._sig(cur), loop.time() + settle
         while loop.time() < stable_until:  # wait until the bot stops sending
-            await asyncio.sleep(0.8)
+            await asyncio.sleep(speed.scale(0.8))
             self._check()
             m = await self._latest_in()
             if m and self._sig(m) != last:
@@ -130,7 +132,7 @@ class Workflow:
         self._check()
         before = self._sig(await self._latest_in())
         await self._call(lambda: self.client.send_message(self.entity, text, parse_mode=None))
-        await asyncio.sleep(config.STEP_DELAY)
+        await asyncio.sleep(speed.scale(config.STEP_DELAY))
         return await self._wait_change(before, what, settle)
 
     async def _find_button(self, label: str):
@@ -163,7 +165,7 @@ class Workflow:
                 raise StepError(f"“{label}” is a link button and cannot be tapped")
         except (tle.BotResponseTimeoutError, asyncio.TimeoutError):
             pass  # bot did not answer the callback; the chat may still change
-        await asyncio.sleep(config.STEP_DELAY)
+        await asyncio.sleep(speed.scale(config.STEP_DELAY))
         return await self._wait_change(before, f"tapping “{label}”", settle)
 
     # ---------- response checks ----------

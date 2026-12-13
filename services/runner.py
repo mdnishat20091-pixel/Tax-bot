@@ -17,6 +17,7 @@ from services.monitor import render
 from services.sessions import AUTH_ERRORS, SessionExpired, open_client
 from services.workflow import (BotUnavailable, StepError, StepTimeout,
                                StopRequested, Workflow)
+from utils import speed
 from utils.ui import STATUS, dur, esc
 
 log = logging.getLogger(__name__)
@@ -153,7 +154,7 @@ class TaskRunner:
                 self.reason = f"{MAX_CONSEC_FAIL} consecutive step failures — check the Task Configuration, then Resume."
                 self.ctl.pause()
                 return "paused"
-            await asyncio.sleep(config.ROW_DELAY)
+            await asyncio.sleep(speed.scale(config.ROW_DELAY))
 
     # ---------- helpers ----------
     async def _release(self, res_id: int, submitted: bool) -> None:

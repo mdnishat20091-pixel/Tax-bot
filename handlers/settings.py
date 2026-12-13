@@ -7,6 +7,7 @@ from database import session_scope
 from keyboards.kb import btn, confirm, kb, nav
 from middleware.auth import RequirePerm
 from models import (ErrorLog, ExcelFile, Member, TargetBot, TaskSession, TelegramSession)
+from utils import speed
 from utils.log import audit
 from utils.ui import dt, esc, head, short, show
 
@@ -33,10 +34,13 @@ async def st_menu(cb: CallbackQuery):
             f"🧾 Tasks: {n['tasks']}   🐞 Error logs: {n['errors']}\n\n"
             "<b>🛠 System</b>\n"
             f"🗄 Database: {db}\n📏 Max Excel size: {config.MAX_FILE_MB} MB\n"
-            f"⏱ Step timeout: {config.STEP_TIMEOUT}s\n⏳ Step delay: {config.STEP_DELAY}s\n"
-            f"🔁 Row delay: {config.ROW_DELAY}s\n\n"
-            "<i>Timing values are set in the .env file.</i>")
-    await show(cb, text, kb([btn("🐞 Error Logs", "st:err")], nav()))
+            f"⚡ Speed: <b>{speed.get()}x</b>\n"
+            f"⏱ Step timeout: {config.STEP_TIMEOUT}s\n"
+            f"⏳ Step delay: {speed.scale(config.STEP_DELAY):.2f}s\n"
+            f"🔁 Row delay: {speed.scale(config.ROW_DELAY):.2f}s\n\n"
+            "<i>1x delays are set in the .env file.</i>")
+    await show(cb, text, kb([btn(f"⚡ Speed Control  ·  {speed.get()}x", "st:sp")],
+                            [btn("🐞 Error Logs", "st:err")], nav()))
 
 
 @router.callback_query(F.data == "st:err")
@@ -63,3 +67,32 @@ async def st_clear(cb: CallbackQuery):
         await s.execute(delete(ErrorLog))
     audit(cb.from_user.id, "error_logs_clear")
     await show(cb, "✅ Error logs cleared.", kb(nav("st")))
+
+
+def _speed_screen():
+    cur = speed.get()
+    lines = []
+    for n in speed.LEVELS:
+        mark = "🟢" if n == cur else "⚪"
+        tag = "Normal" if n == 1 else f"{n}× faster"
+        lines.append(f"{mark} <b>{n}x</b> — {tag}  <i>(step {speed.scale(config.STEP_DELAY, n):.2f}s · row {speed.scale(config.ROW_DELAY, n):.2f}s)</i>")
+    text = (head("⚡", "Speed Control", "Higher speed = shorter waiting time") +
+            f"Current speed: <b>{cur}x</b>\n\n" + "\n".join(lines) +
+            "\n\n<i>1x is the default timing. Applies instantly, even to a running task.\n"
+            "⚠️ At high speed, if the target bot replies slowly, rows may fail or go to manual review.</i>")
+    row = [btn(f"✅ {n}x" if n == cur else f"{n}x", f"st:sp:{n}") for n in speed.LEVELS]
+    return text, kb(row, nav("st"))
+
+
+@router.callback_query(F.data == "st:sp")
+async def st_speed(cb: CallbackQuery):
+    text, markup = _speed_screen()
+    await show(cb, text, markup)
+
+
+@router.callback_query(F.data.regexp(r"^st:sp:[1-5]$"))
+async def st_speed_set(cb: CallbackQuery):
+    n = speed.set_level(int(cb.data.rsplit(":", 1)[1]))
+    audit(cb.from_user.id, "speed_set", f"{n}x")
+    text, markup = _speed_screen()
+    await show(cb, text, markup)
