@@ -16,21 +16,18 @@ async def render(task_id: int, live_seconds: float | None = None):
     done = c["success"] + c["failed"] + c["review"] + c["skipped"]
     text = head("📟", "Live Task Monitor")
     text += (
-        f"🆔 Task ID: <b>#{t.id}</b>\n"
+        f"🆔 <b>Task #{t.id}</b>   {STATUS.get(t.status, t.status)}\n"
         f"📱 Session: <b>{esc(t.session_label)}</b>\n"
         f"🤖 Target Bot: <b>@{esc(t.bot_username)}</b>\n"
         f"📄 Excel: <b>{esc(t.excel_name)}</b> › {esc(t.sheet_name)}\n"
         f"⚙️ Task: <b>{esc(t.config_name)}</b>\n\n"
-        f"{bar(done, t.total)}\n\n"
-        f"📍 Current Row: <b>{t.current_row or '—'}</b>\n"
-        f"📊 Total Rows: <b>{t.total}</b>   ✔️ Completed: <b>{done}</b>\n"
-        f"✅ Successful: <b>{c['success']}</b>   ❌ Failed: <b>{c['failed']}</b>\n"
-        f"🔎 Manual Review: <b>{c['review']}</b>   ⏭ Skipped: <b>{c['skipped']}</b>\n"
-        f"⏳ Pending: <b>{c['pending']}</b>\n\n"
-        f"🔄 Status: <b>{STATUS.get(t.status, t.status)}</b>\n"
-        f"💬 Last Response: <i>{esc(short(t.last_response or '—', 120))}</i>\n"
+        f"{bar(done, t.total)}\n"
+        f"✔️ <b>{done}</b> / <b>{t.total}</b> rows done   📍 Row <b>{t.current_row or '—'}</b>\n\n"
+        f"✅ <b>{c['success']}</b> Success   ❌ <b>{c['failed']}</b> Failed\n"
+        f"🔎 <b>{c['review']}</b> Review   ⏭ <b>{c['skipped']}</b> Skipped   ⏳ <b>{c['pending']}</b> Pending\n\n"
+        f"💬 <i>{esc(short(t.last_response or '—', 120))}</i>\n\n"
         f"🕒 Started: {dt(t.started_at)}\n"
-        f"⏱ Running Duration: <b>{dur(secs)}</b>"
+        f"⏱ Duration: <b>{dur(secs)}</b>"
     )
     return text, monitor_kb(t, c)
 

@@ -14,9 +14,9 @@ fallback = Router()
 def _home_text(user, perms: set) -> str:
     role = "👑 Admin" if "admin" in perms else "👤 Member"
     return (head("🤖", "Task Automation Bot") +
-            f"👋 Welcome, <b>{esc(user.first_name)}</b>\n"
+            f"👋 Welcome back, <b>{esc(user.first_name)}</b>\n"
             f"🔑 Role: <b>{role}</b>\n\n"
-            "Choose an option below 👇")
+            "📌 Pick an option below to continue 👇")
 
 
 async def _home(ev, state: FSMContext, perms: set):

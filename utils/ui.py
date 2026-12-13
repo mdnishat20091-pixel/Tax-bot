@@ -4,7 +4,7 @@ import html
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery
 
-HR = "━━━━━━━━━━━━━━━━━━━━"
+HR = "▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬"
 
 STATUS = {
     "pending": "🕓 Pending", "running": "🟢 Running", "paused": "⏸ Paused",
@@ -19,7 +19,7 @@ def esc(v) -> str:
 
 
 def head(emoji: str, title: str, sub: str = "") -> str:
-    text = f"{emoji} <b>{esc(title)}</b>\n{HR}\n"
+    text = f"{emoji}  <b>{esc(title)}</b>\n{HR}\n"
     if sub:
         text += f"<i>{esc(sub)}</i>\n"
     return text
