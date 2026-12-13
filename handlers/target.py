@@ -35,6 +35,9 @@ FIELDS = [
      "captcha,otp,2fa,two-factor,verify you are human,security check"),
 ]
 FMAP = {f[0]: f for f in FIELDS}
+# The add-wizard asks only the first ASKED fields; the rest are saved with their defaults
+# (they can still be changed later with the ✏️ edit buttons).
+ASKED = 6
 
 
 class TB(StatesGroup):
@@ -71,7 +74,7 @@ def _value(field: str, raw: str):
 
 def _prompt(i: int, field: str) -> str:
     _, label, hint, default = FMAP[field]
-    text = head("⚙️", f"New Task Configuration · {i + 1}/{len(FIELDS)}", label) + hint
+    text = head("⚙️", f"New Task Configuration · {i + 1}/{ASKED}", label) + hint
     if default is None:
         text += "\n\n✍️ Send the value."
     else:
@@ -223,10 +226,12 @@ async def tc_step(m: Message, state: FSMContext):
         return
     vals[field] = value
     i += 1
-    if i < len(FIELDS):
+    if i < ASKED:
         await state.update_data(i=i, vals=vals)
         await m.answer(_prompt(i, FIELDS[i][0]), reply_markup=kb([btn("✖️ Cancel", f"tb:v:{bid}")]))
         return
+    for f, _l, _h, d in FIELDS[ASKED:]:
+        vals[f] = d
     async with session_scope() as s:
         c = TaskConfiguration(target_bot_id=bid, **vals)
         s.add(c)
