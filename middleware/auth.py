@@ -6,8 +6,9 @@ from sqlalchemy import select
 import config
 from database import session_scope
 from models import Admin, Member, utcnow
+from utils import scope
 
-ALL_PERMS = {"admin", "upload", "sessions", "task", "history"}
+ALL_PERMS = {"admin", "upload", "sessions", "task", "history", "target", "settings"}
 
 
 class AuthMiddleware(BaseMiddleware):
@@ -24,7 +25,7 @@ class AuthMiddleware(BaseMiddleware):
             else:
                 m = await s.scalar(select(Member).where(Member.user_id == user.id))
                 if m and m.is_enabled:
-                    perms = {p for p in m.permissions.split(",") if p} - {"admin"}
+                    perms = ({p for p in m.permissions.split(",") if p} - {"admin"}) | {"target", "settings"}
                     m.last_active_at = utcnow()
                     m.activity_count = (m.activity_count or 0) + 1
         if not perms:
@@ -34,6 +35,7 @@ class AuthMiddleware(BaseMiddleware):
             elif isinstance(event, Message):
                 await event.answer(text)
             return None
+        scope.set_scope(user.id, "admin" in perms)
         data["perms"] = perms
         return await handler(event, data)
 

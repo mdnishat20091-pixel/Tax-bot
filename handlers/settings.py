@@ -7,13 +7,20 @@ from database import session_scope
 from keyboards.kb import btn, confirm, kb, nav
 from middleware.auth import RequirePerm
 from models import (ErrorLog, ExcelFile, Member, TargetBot, TaskSession, TelegramSession)
-from utils import speed
+from utils import scope, speed
 from utils.log import audit
 from utils.ui import dt, esc, head, short, show
 
 router = Router()
-router.message.middleware(RequirePerm("admin"))
-router.callback_query.middleware(RequirePerm("admin"))
+router.message.middleware(RequirePerm("settings"))
+router.callback_query.middleware(RequirePerm("settings"))
+
+
+def _errors_q(q):
+    """Admins see every error; members only errors of their own tasks."""
+    if scope.is_admin():
+        return q
+    return q.where(ErrorLog.task_id.in_(select(TaskSession.id).where(TaskSession.created_by == scope.uid())))
 
 
 async def _count(s, model):
@@ -22,24 +29,31 @@ async def _count(s, model):
 
 @router.callback_query(F.data == "st")
 async def st_menu(cb: CallbackQuery):
+    adm = scope.is_admin()
     async with session_scope() as s:
-        n = {k: await _count(s, m) for k, m in
-             {"members": Member, "sessions": TelegramSession, "bots": TargetBot,
-              "files": ExcelFile, "tasks": TaskSession, "errors": ErrorLog}.items()}
+        def cnt(model, col):
+            return s.scalar(select(func.count()).select_from(model).where(scope.visible(col)))
+        n = {"sessions": await cnt(TelegramSession, TelegramSession.created_by),
+             "bots": await cnt(TargetBot, TargetBot.owner_id),
+             "files": await cnt(ExcelFile, ExcelFile.uploaded_by),
+             "tasks": await cnt(TaskSession, TaskSession.created_by),
+             "errors": await s.scalar(_errors_q(select(func.count()).select_from(ErrorLog))),
+             "members": await _count(s, Member) if adm else 0}
     db = "PostgreSQL" if config.DATABASE_URL.startswith("postgresql") else "SQLite (testing)"
     text = (head("⚙️", "Settings") +
-            "<b>📈 Overview</b>\n"
-            f"👥 Members: {n['members']}   📱 Sessions: {n['sessions']}\n"
+            ("<b>📈 Overview</b>\n" if adm else "<b>📈 Your data</b>\n") +
+            (f"👥 Members: {n['members']}   " if adm else "") + f"📱 Sessions: {n['sessions']}\n"
             f"🤖 Target bots: {n['bots']}   📄 Excel files: {n['files']}\n"
             f"🧾 Tasks: {n['tasks']}   🐞 Error logs: {n['errors']}\n\n"
-            "<b>🛠 System</b>\n"
-            f"🗄 Database: {db}\n📏 Max Excel size: {config.MAX_FILE_MB} MB\n"
+            "<b>🛠 System</b>\n" +
+            (f"🗄 Database: {db}\n" if adm else "") +
+            f"📏 Max Excel size: {config.MAX_FILE_MB} MB\n"
             f"⚡ Speed: <b>{speed.get()}x</b>\n"
             f"⏸ Row pause: <b>{_fmt_pause(speed.get_pause())}</b>\n"
             f"⏱ Step timeout: {config.STEP_TIMEOUT}s\n"
             f"⏳ Step delay: {speed.scale(config.STEP_DELAY):.2f}s\n"
             f"🔁 Row delay: {speed.scale(config.ROW_DELAY):.2f}s\n\n"
-            "<i>1x delays are set in the .env file.</i>")
+            "<i>1x delays are set in the .env file. Speed and Row Pause are your own settings.</i>")
     await show(cb, text, kb([btn(f"⚡ Speed Control  ·  {speed.get()}x", "st:sp")],
                             [btn(f"⏸ Row Pause  ·  {_fmt_pause(speed.get_pause())}", "st:rp")],
                             [btn("🐞 Error Logs", "st:err")], nav()))
@@ -48,7 +62,7 @@ async def st_menu(cb: CallbackQuery):
 @router.callback_query(F.data == "st:err")
 async def st_errors(cb: CallbackQuery):
     async with session_scope() as s:
-        logs = (await s.scalars(select(ErrorLog).order_by(ErrorLog.id.desc()).limit(10))).all()
+        logs = (await s.scalars(_errors_q(select(ErrorLog)).order_by(ErrorLog.id.desc()).limit(10))).all()
     text = head("🐞", "Error Logs", "Latest 10")
     if not logs:
         text += "No errors recorded 🎉"
@@ -66,7 +80,7 @@ async def st_clear_ask(cb: CallbackQuery):
 @router.callback_query(F.data == "st:clrc")
 async def st_clear(cb: CallbackQuery):
     async with session_scope() as s:
-        await s.execute(delete(ErrorLog))
+        await s.execute(_errors_q(delete(ErrorLog)))
     audit(cb.from_user.id, "error_logs_clear")
     await show(cb, "✅ Error logs cleared.", kb(nav("st")))
 

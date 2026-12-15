@@ -11,12 +11,13 @@ from database import session_scope
 from keyboards.kb import btn, confirm, grid, kb, nav
 from middleware.auth import RequirePerm
 from models import TargetBot, TaskConfiguration, TaskSession
+from utils import scope
 from utils.log import audit
 from utils.ui import esc, head, show
 
 router = Router()
-router.message.middleware(RequirePerm("admin"))
-router.callback_query.middleware(RequirePerm("admin"))
+router.message.middleware(RequirePerm("target"))
+router.callback_query.middleware(RequirePerm("target"))
 
 # (field, label, hint, default)  — default None = required
 FIELDS = [
@@ -48,6 +49,21 @@ class TB(StatesGroup):
 class CFG(StatesGroup):
     step = State()
     edit = State()
+
+
+async def _bot(bid: int):
+    """The target bot, only if the current user may access it."""
+    async with session_scope() as s:
+        b = await s.get(TargetBot, bid)
+    return b if b and scope.can(b.owner_id) else None
+
+
+async def _cfg(cid: int):
+    """(config, bot) if the current user may access it, else (None, None)."""
+    async with session_scope() as s:
+        c = await s.get(TaskConfiguration, cid)
+        b = await s.get(TargetBot, c.target_bot_id) if c else None
+    return (c, b) if c and b and scope.can(b.owner_id) else (None, None)
 
 
 def _username(raw: str):
@@ -87,7 +103,8 @@ def _prompt(i: int, field: str) -> str:
 async def tb_menu(cb: CallbackQuery, state: FSMContext):
     await state.clear()
     async with session_scope() as s:
-        bots = (await s.scalars(select(TargetBot).order_by(TargetBot.id))).all()
+        bots = (await s.scalars(select(TargetBot).where(scope.visible(TargetBot.owner_id))
+                                .order_by(TargetBot.id))).all()
     text = head("🤖", "Target Bot Settings", f"{len(bots)} bot(s)")
     text += "Bots your sessions will talk to. ⭐ = active." if bots else "No target bots yet. Add one 👇"
     buttons = [btn(f"{'⭐' if b.is_active else '🤖'} @{b.username}", f"tb:v:{b.id}") for b in bots]
@@ -108,11 +125,12 @@ async def tb_add_got(m: Message, state: FSMContext):
         await m.answer("⚠️ Invalid bot username. It must end with <code>bot</code>, e.g. <code>@example_bot</code>.")
         return
     async with session_scope() as s:
-        if await s.scalar(select(TargetBot.id).where(TargetBot.username.ilike(u))):
+        if await s.scalar(select(TargetBot.id).where(
+                TargetBot.username.ilike(u), TargetBot.owner_id == m.from_user.id)):
             await m.answer("⚠️ This bot already exists.")
             return
-        first = not await s.scalar(select(TargetBot.id).limit(1))
-        b = TargetBot(username=u, is_active=first)
+        first = not await s.scalar(select(TargetBot.id).where(TargetBot.owner_id == m.from_user.id).limit(1))
+        b = TargetBot(username=u, is_active=first, owner_id=m.from_user.id)
         s.add(b)
         await s.flush()
         bid = b.id
@@ -124,6 +142,8 @@ async def tb_add_got(m: Message, state: FSMContext):
 async def _tb_detail(cb: CallbackQuery, bid: int):
     async with session_scope() as s:
         b = await s.get(TargetBot, bid)
+        if b and not scope.can(b.owner_id):
+            b = None
         cfgs = (await s.scalars(select(TaskConfiguration).where(TaskConfiguration.target_bot_id == bid)
                                 .order_by(TaskConfiguration.id))).all() if b else []
     if not b:
@@ -149,9 +169,9 @@ async def tb_view(cb: CallbackQuery, state: FSMContext):
 async def tb_sel(cb: CallbackQuery):
     bid = int(cb.data.split(":")[2])
     async with session_scope() as s:
-        await s.execute(update(TargetBot).values(is_active=False))
         b = await s.get(TargetBot, bid)
-        if b:
+        if b and scope.can(b.owner_id):
+            await s.execute(update(TargetBot).where(TargetBot.owner_id == b.owner_id).values(is_active=False))
             b.is_active = True
     await _tb_detail(cb, bid)
 
@@ -159,6 +179,9 @@ async def tb_sel(cb: CallbackQuery):
 @router.callback_query(F.data.startswith("tb:ed:"))
 async def tb_edit(cb: CallbackQuery, state: FSMContext):
     bid = int(cb.data.split(":")[2])
+    if not await _bot(bid):
+        await cb.answer("⚠️ Bot not found.", show_alert=True)
+        return
     await state.set_state(TB.edit)
     await state.update_data(bid=bid)
     await show(cb, head("✏️", "Edit Username") + "Send the new username.", kb([btn("✖️ Cancel", f"tb:v:{bid}")]))
@@ -172,11 +195,16 @@ async def tb_edit_got(m: Message, state: FSMContext):
         return
     bid = (await state.get_data())["bid"]
     async with session_scope() as s:
-        dup = await s.scalar(select(TargetBot.id).where(TargetBot.username.ilike(u), TargetBot.id != bid))
+        b = await s.get(TargetBot, bid)
+        if not b or not scope.can(b.owner_id):
+            await state.clear()
+            await m.answer("⚠️ Bot not found.")
+            return
+        dup = await s.scalar(select(TargetBot.id).where(
+            TargetBot.username.ilike(u), TargetBot.id != bid, TargetBot.owner_id == b.owner_id))
         if dup:
             await m.answer("⚠️ Another bot already uses this username.")
             return
-        b = await s.get(TargetBot, bid)
         b.username = u
     audit(m.from_user.id, "target_edit", u)
     await state.clear()
@@ -186,6 +214,9 @@ async def tb_edit_got(m: Message, state: FSMContext):
 @router.callback_query(F.data.startswith("tb:d:"))
 async def tb_del_ask(cb: CallbackQuery):
     bid = cb.data.split(":")[2]
+    if not await _bot(int(bid)):
+        await cb.answer("⚠️ Bot not found.", show_alert=True)
+        return
     await show(cb, head("🗑", "Delete Target Bot") + "Delete this bot and all of its task configurations?",
                confirm(f"tb:dc:{bid}", f"tb:v:{bid}", "🗑 Yes, delete"))
 
@@ -200,6 +231,9 @@ async def tb_del(cb: CallbackQuery):
             await cb.answer(f"Task #{busy} is still active for this bot.", show_alert=True)
             return
         b = await s.get(TargetBot, bid)
+        if b and not scope.can(b.owner_id):
+            await cb.answer("⚠️ Bot not found.", show_alert=True)
+            return
         if b:
             audit(cb.from_user.id, "target_delete", b.username)
             await s.delete(b)
@@ -210,6 +244,9 @@ async def tb_del(cb: CallbackQuery):
 @router.callback_query(F.data.startswith("tc:add:"))
 async def tc_add(cb: CallbackQuery, state: FSMContext):
     bid = int(cb.data.split(":")[2])
+    if not await _bot(bid):
+        await cb.answer("⚠️ Bot not found.", show_alert=True)
+        return
     await state.set_state(CFG.step)
     await state.update_data(bid=bid, i=0, vals={})
     await show(cb, _prompt(0, FIELDS[0][0]), kb([btn("✖️ Cancel", f"tb:v:{bid}")]))
@@ -232,6 +269,10 @@ async def tc_step(m: Message, state: FSMContext):
         return
     for f, _l, _h, d in FIELDS[ASKED:]:
         vals[f] = d
+    if not await _bot(bid):
+        await state.clear()
+        await m.answer("⚠️ Bot not found.")
+        return
     async with session_scope() as s:
         c = TaskConfiguration(target_bot_id=bid, **vals)
         s.add(c)
@@ -244,8 +285,7 @@ async def tc_step(m: Message, state: FSMContext):
 
 
 async def _cfg_detail(cb: CallbackQuery, cid: int):
-    async with session_scope() as s:
-        c = await s.get(TaskConfiguration, cid)
+    c, _b = await _cfg(cid)
     if not c:
         await show(cb, "⚠️ Configuration not found.", kb(nav("tb")))
         return
@@ -272,6 +312,9 @@ async def tc_view(cb: CallbackQuery, state: FSMContext):
 @router.callback_query(F.data.startswith("tc:e:"))
 async def tc_edit(cb: CallbackQuery, state: FSMContext):
     _, _, cid, field = cb.data.split(":")
+    if not (await _cfg(int(cid)))[0]:
+        await cb.answer("⚠️ Configuration not found.", show_alert=True)
+        return
     await state.set_state(CFG.edit)
     await state.update_data(cid=int(cid), field=field)
     _, label, hint, default = FMAP[field]
@@ -288,6 +331,10 @@ async def tc_edit_got(m: Message, state: FSMContext):
     if err:
         await m.answer(f"⚠️ {err}")
         return
+    if not (await _cfg(data["cid"]))[0]:
+        await state.clear()
+        await m.answer("⚠️ Configuration not found.")
+        return
     async with session_scope() as s:
         c = await s.get(TaskConfiguration, data["cid"])
         setattr(c, data["field"], value)
@@ -299,6 +346,9 @@ async def tc_edit_got(m: Message, state: FSMContext):
 @router.callback_query(F.data.startswith("tc:d:"))
 async def tc_del_ask(cb: CallbackQuery):
     cid = cb.data.split(":")[2]
+    if not (await _cfg(int(cid)))[0]:
+        await cb.answer("⚠️ Configuration not found.", show_alert=True)
+        return
     await show(cb, head("🗑", "Delete Configuration") + "Delete this task configuration?",
                confirm(f"tc:dc:{cid}", f"tc:v:{cid}", "🗑 Yes, delete"))
 
@@ -306,6 +356,9 @@ async def tc_del_ask(cb: CallbackQuery):
 @router.callback_query(F.data.startswith("tc:dc:"))
 async def tc_del(cb: CallbackQuery):
     cid = int(cb.data.split(":")[2])
+    if not (await _cfg(cid))[0]:
+        await cb.answer("⚠️ Configuration not found.", show_alert=True)
+        return
     async with session_scope() as s:
         busy = await s.scalar(select(TaskSession.id).where(
             TaskSession.config_id == cid, TaskSession.status.in_(("running", "paused"))))

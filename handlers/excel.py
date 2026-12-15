@@ -15,6 +15,7 @@ from database import session_scope
 from keyboards.kb import btn, confirm, grid, kb, nav
 from middleware.auth import RequirePerm
 from models import ExcelFile, TaskConfiguration, TargetBot, TaskSession
+from utils import scope
 from utils.excel import inspect, read_rows
 from utils.log import audit
 from utils.ui import dt, esc, head, short, show
@@ -36,7 +37,8 @@ def _mb(n: int) -> str:
 async def xl_menu(cb: CallbackQuery, state: FSMContext):
     await state.clear()
     async with session_scope() as s:
-        files = (await s.scalars(select(ExcelFile).order_by(ExcelFile.id.desc()))).all()
+        files = (await s.scalars(select(ExcelFile).where(scope.visible(ExcelFile.uploaded_by))
+                                 .order_by(ExcelFile.id.desc()))).all()
     text = head("📤", "Excel Manager", f"{len(files)} file(s)")
     text += "✅ = active file. Your original files are never modified." if files else "No files yet. Upload your first one 👇"
     buttons = [btn(f"{'✅' if f.is_active else '📄'} {short(f.filename, 28)}", f"xl:v:{f.id}") for f in files]
@@ -57,6 +59,9 @@ async def xl_up(cb: CallbackQuery, state: FSMContext):
 @router.callback_query(F.data.startswith("xl:rp:"))
 async def xl_replace(cb: CallbackQuery, state: FSMContext):
     fid = int(cb.data.split(":")[2])
+    if not await _get(fid):
+        await cb.answer("⚠️ File not found.", show_alert=True)
+        return
     await state.set_state(Up.file)
     await state.update_data(replace=fid)
     await show(cb, head("🔄", "Replace Excel") + "Send the new <b>.xlsx</b> file. It replaces the current one.",
@@ -88,13 +93,18 @@ async def xl_got(m: Message, state: FSMContext, bot: Bot):
     sheets = "\n".join(n for n, _ in info)
     old = None
     async with session_scope() as s:
+        f = await s.get(ExcelFile, rid) if rid else None
+        if rid and (not f or not scope.can(f.uploaded_by)):
+            path.unlink(missing_ok=True)
+            await note.edit_text("⚠️ File not found.")
+            await state.clear()
+            return
         if rid:
-            f = await s.get(ExcelFile, rid)
             old = f.stored_path
             f.filename, f.stored_path, f.size_bytes, f.sheets = name, str(path), path.stat().st_size, sheets
-            f.uploaded_by = m.from_user.id
+            f.uploaded_by = f.uploaded_by or m.from_user.id
         else:
-            first = not await s.scalar(select(ExcelFile.id).limit(1))
+            first = not await s.scalar(select(ExcelFile.id).where(ExcelFile.uploaded_by == m.from_user.id).limit(1))
             f = ExcelFile(filename=name, stored_path=str(path), size_bytes=path.stat().st_size,
                           sheets=sheets, is_active=first, uploaded_by=m.from_user.id)
             s.add(f)
@@ -117,7 +127,8 @@ async def xl_not_file(m: Message):
 # ---------- detail ----------
 async def _get(fid: int):
     async with session_scope() as s:
-        return await s.get(ExcelFile, fid)
+        f = await s.get(ExcelFile, fid)
+    return f if f and scope.can(f.uploaded_by) else None
 
 
 async def _detail(cb: CallbackQuery, fid: int):
@@ -148,9 +159,9 @@ async def xl_view(cb: CallbackQuery):
 async def xl_active(cb: CallbackQuery):
     fid = int(cb.data.split(":")[2])
     async with session_scope() as s:
-        await s.execute(update(ExcelFile).values(is_active=False))
         f = await s.get(ExcelFile, fid)
-        if f:
+        if f and scope.can(f.uploaded_by):
+            await s.execute(update(ExcelFile).where(ExcelFile.uploaded_by == f.uploaded_by).values(is_active=False))
             f.is_active = True
     await _detail(cb, fid)
 
@@ -167,6 +178,9 @@ def _sheet_row(f, idx, prefix):
 async def xl_preview(cb: CallbackQuery):
     _, _, fid, idx = cb.data.split(":")
     f = await _get(int(fid))
+    if not f:
+        await show(cb, "⚠️ File not found.", kb(nav("xl")))
+        return
     idx = int(idx)
     names = f.sheets.split("\n")
     sheet = names[idx] if idx < len(names) else names[0]
@@ -185,6 +199,9 @@ async def xl_preview(cb: CallbackQuery):
 async def xl_validate(cb: CallbackQuery):
     _, _, fid, idx = cb.data.split(":")
     f = await _get(int(fid))
+    if not f:
+        await show(cb, "⚠️ File not found.", kb(nav("xl")))
+        return
     idx = int(idx)
     names = f.sheets.split("\n")
     sheet = names[idx] if idx < len(names) else names[0]
@@ -214,6 +231,9 @@ async def xl_validate(cb: CallbackQuery):
 @router.callback_query(F.data.startswith("xl:d:"))
 async def xl_del_ask(cb: CallbackQuery):
     fid = cb.data.split(":")[2]
+    if not await _get(int(fid)):
+        await cb.answer("⚠️ File not found.", show_alert=True)
+        return
     await show(cb, head("🗑", "Delete Excel") + "Delete this Excel file? Task history is kept.",
                confirm(f"xl:dc:{fid}", f"xl:v:{fid}", "🗑 Yes, delete"))
 
@@ -228,6 +248,9 @@ async def xl_del(cb: CallbackQuery):
             await cb.answer(f"Task #{busy} is still using this file.", show_alert=True)
             return
         f = await s.get(ExcelFile, fid)
+        if f and not scope.can(f.uploaded_by):
+            await cb.answer("⚠️ File not found.", show_alert=True)
+            return
         path = f.stored_path if f else None
         if f:
             audit(cb.from_user.id, "excel_delete", f.filename)
@@ -241,11 +264,12 @@ async def xl_del(cb: CallbackQuery):
 async def xl_map(cb: CallbackQuery, perms: set):
     async with session_scope() as s:
         rows = (await s.execute(select(TaskConfiguration, TargetBot).join(
-            TargetBot, TargetBot.id == TaskConfiguration.target_bot_id).order_by(TaskConfiguration.id))).all()
+            TargetBot, TargetBot.id == TaskConfiguration.target_bot_id).where(
+            scope.visible(TargetBot.owner_id)).order_by(TaskConfiguration.id))).all()
     text = head("🧭", "Column Mapping", "Which Excel column feeds which input")
     if rows:
         text += "\n".join(f"⚙️ <b>{esc(c.name)}</b> (@{esc(b.username)})\n   1st value → column <b>{c.col_a}</b> · 2nd value → column <b>{c.col_b}</b>" for c, b in rows)
     else:
         text += "No task configurations yet."
-    buttons = [btn(f"✏️ {short(c.name, 24)}", f"tc:v:{c.id}") for c, _ in rows] if "admin" in perms else []
+    buttons = [btn(f"✏️ {short(c.name, 24)}", f"tc:v:{c.id}") for c, _ in rows] if "target" in perms else []
     await show(cb, text, kb(*grid(buttons), nav("xl")))

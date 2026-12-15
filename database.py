@@ -1,7 +1,7 @@
 """Async database engine, session scope (transactions) and seeding."""
 from contextlib import asynccontextmanager
 
-from sqlalchemy import event, select
+from sqlalchemy import event, inspect, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import config
@@ -30,9 +30,33 @@ async def session_scope():
             raise
 
 
+def _add_missing_columns(conn) -> None:
+    """create_all never alters existing tables, so newer columns/indexes are added here."""
+    insp = inspect(conn)
+
+    def cols(table):
+        return {c["name"] for c in insp.get_columns(table)}
+
+    if "api_enc" not in cols("telegram_sessions"):
+        conn.execute(text("ALTER TABLE telegram_sessions ADD COLUMN api_enc TEXT"))
+    if "owner_id" not in cols("target_bots"):
+        conn.execute(text("ALTER TABLE target_bots ADD COLUMN owner_id BIGINT"))
+    if "owner_id" not in cols("task_history"):
+        conn.execute(text("ALTER TABLE task_history ADD COLUMN owner_id BIGINT"))
+    conn.execute(text(
+        "UPDATE task_history SET owner_id = (SELECT created_by FROM task_sessions "
+        "WHERE task_sessions.id = task_history.task_id) WHERE owner_id IS NULL"))
+    # a target bot username must be unique per owner, not across all users
+    if conn.dialect.name == "postgresql":
+        conn.execute(text("ALTER TABLE target_bots DROP CONSTRAINT IF EXISTS target_bots_username_key"))
+    conn.execute(text(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_target_bot_owner_username ON target_bots (owner_id, username)"))
+
+
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_add_missing_columns)
 
 
 async def seed_admins() -> None:

@@ -21,6 +21,7 @@ async def upsert(s, task) -> TaskHistory:
     if not h:
         h = TaskHistory(task_id=task.id)
         s.add(h)
+    h.owner_id = task.created_by
     h.bot_username = task.bot_username
     h.session_label = task.session_label
     h.excel_name = task.excel_name

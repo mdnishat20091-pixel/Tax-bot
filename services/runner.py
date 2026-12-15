@@ -66,13 +66,14 @@ class TaskRunner:
                 t.status = "running"
                 t.started_at = t.started_at or utcnow()
                 self.ctl = Control(t.run_seconds or 0.0)
-                self.session_id, enc, uname = sess.id, sess.session_enc, bot.username
+                speed.bind(t.created_by)
+                self.session_id, enc, api_enc, uname = sess.id, sess.session_enc, sess.api_enc, bot.username
                 # rows interrupted by a crash may already have been submitted
                 await s.execute(update(TaskResult).where(
                     TaskResult.task_id == self.tid, TaskResult.status == "processing"
                 ).values(status="review", message="Interrupted — verify manually"))
             mon = asyncio.create_task(self._monitor())
-            client = await open_client(enc)
+            client = await open_client(enc, api_enc)
             final = await self._loop(client, uname, cfg)
         except (SessionExpired,) + AUTH_ERRORS:
             final, self.reason = "failed", "Telegram Session Expired — add the session again (same phone), then Resume."

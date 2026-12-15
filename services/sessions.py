@@ -6,7 +6,7 @@ from telethon import errors as tle
 from telethon.sessions import StringSession
 
 import config
-from utils.crypto import decrypt
+from utils.crypto import decrypt, encrypt
 
 AUTH_ERRORS = (
     tle.AuthKeyUnregisteredError, tle.AuthKeyInvalidError, tle.SessionRevokedError,
@@ -21,13 +21,25 @@ class SessionExpired(Exception):
 PENDING: dict[int, TelegramClient] = {}  # in-progress logins keyed by Telegram user id
 
 
-def new_client(string: str = "") -> TelegramClient:
-    return TelegramClient(StringSession(string), config.API_ID, config.API_HASH,
+def encode_api(api_id: int, api_hash: str) -> str:
+    return encrypt(f"{api_id}:{api_hash}")
+
+
+def _creds(api_enc: str | None) -> tuple[int, str]:
+    """This session's own API ID/Hash, or the .env values for older sessions."""
+    if api_enc:
+        api_id, api_hash = decrypt(api_enc).split(":", 1)
+        return int(api_id), api_hash
+    return config.API_ID, config.API_HASH
+
+
+def new_client(string: str = "", api_id: int | None = None, api_hash: str | None = None) -> TelegramClient:
+    return TelegramClient(StringSession(string), api_id or config.API_ID, api_hash or config.API_HASH,
                           connection_retries=3, retry_delay=2)
 
 
-async def open_client(enc: str) -> TelegramClient:
-    client = new_client(decrypt(enc))
+async def open_client(enc: str, api_enc: str | None = None) -> TelegramClient:
+    client = new_client(decrypt(enc), *_creds(api_enc))
     await client.connect()
     try:
         ok = await client.is_user_authorized()
@@ -39,10 +51,10 @@ async def open_client(enc: str) -> TelegramClient:
     return client
 
 
-async def check_status(enc: str) -> str:
+async def check_status(enc: str, api_enc: str | None = None) -> str:
     """connected | expired | unreachable"""
     try:
-        client = await asyncio.wait_for(open_client(enc), 25)
+        client = await asyncio.wait_for(open_client(enc, api_enc), 25)
     except SessionExpired:
         return "expired"
     except (OSError, ConnectionError, asyncio.TimeoutError):

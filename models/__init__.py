@@ -40,6 +40,7 @@ class TelegramSession(Base):
     phone: Mapped[str] = mapped_column(String(32), unique=True)
     label: Mapped[str] = mapped_column(String(128), default="")
     session_enc: Mapped[str] = mapped_column(Text, default="")  # Fernet-encrypted
+    api_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # Fernet "api_id:api_hash"; None = .env values
     status: Mapped[str] = mapped_column(String(20), default="connected")
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -49,8 +50,10 @@ class TelegramSession(Base):
 
 class TargetBot(Base):
     __tablename__ = "target_bots"
+    __table_args__ = (UniqueConstraint("owner_id", "username", name="uq_target_bot_owner_username"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    username: Mapped[str] = mapped_column(String(64), unique=True)
+    username: Mapped[str] = mapped_column(String(64))
+    owner_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # Telegram user id of the owner
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -140,6 +143,7 @@ class TaskHistory(Base):
     __tablename__ = "task_history"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     task_id: Mapped[int] = mapped_column(ForeignKey("task_sessions.id", ondelete="CASCADE"), unique=True)
+    owner_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # who started the task
     bot_username: Mapped[str] = mapped_column(String(64), default="")
     session_label: Mapped[str] = mapped_column(String(128), default="")
     excel_name: Mapped[str] = mapped_column(String(255), default="")

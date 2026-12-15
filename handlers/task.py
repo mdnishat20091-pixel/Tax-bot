@@ -15,6 +15,7 @@ from models import (ExcelFile, ExcelRow, TargetBot, TaskConfiguration, TaskResul
                     TaskSession, TelegramSession)
 from services.monitor import render
 from services.runner import manager
+from utils import scope
 from utils.excel import read_rows
 from utils.log import audit
 from utils.ui import STATUS_EMOJI, esc, head, mask_phone, short, show
@@ -46,7 +47,8 @@ async def tk_menu(cb: CallbackQuery, state: FSMContext):
 async def step1(cb: CallbackQuery, state: FSMContext):
     await state.clear()
     async with session_scope() as s:
-        rows = (await s.scalars(select(TelegramSession).where(TelegramSession.status == "connected")
+        rows = (await s.scalars(select(TelegramSession).where(
+            TelegramSession.status == "connected", scope.visible(TelegramSession.created_by))
                                 .order_by(TelegramSession.is_active.desc(), TelegramSession.id))).all()
     if not rows:
         await show(cb, _h(1, "Select Telegram Session") + "⚠️ No connected session. Add one first.",
@@ -61,7 +63,8 @@ async def step1(cb: CallbackQuery, state: FSMContext):
 async def step2(cb: CallbackQuery, state: FSMContext):
     await state.update_data(sid=int(cb.data.split(":")[2]))
     async with session_scope() as s:
-        bots = (await s.scalars(select(TargetBot).order_by(TargetBot.is_active.desc(), TargetBot.id))).all()
+        bots = (await s.scalars(select(TargetBot).where(scope.visible(TargetBot.owner_id))
+                                .order_by(TargetBot.is_active.desc(), TargetBot.id))).all()
     if not bots:
         await show(cb, _h(2, "Select Target Bot") + "⚠️ No target bots yet.", kb(nav("tk:new")))
         return
@@ -74,7 +77,8 @@ async def step2(cb: CallbackQuery, state: FSMContext):
 async def step3(cb: CallbackQuery, state: FSMContext):
     await state.update_data(bid=int(cb.data.split(":")[2]))
     async with session_scope() as s:
-        files = (await s.scalars(select(ExcelFile).order_by(ExcelFile.is_active.desc(), ExcelFile.id.desc()))).all()
+        files = (await s.scalars(select(ExcelFile).where(scope.visible(ExcelFile.uploaded_by))
+                                 .order_by(ExcelFile.is_active.desc(), ExcelFile.id.desc()))).all()
     if not files:
         await show(cb, _h(3, "Select Excel File") + "⚠️ No Excel files uploaded.",
                    kb([btn("📤 Upload Excel", "xl")], nav("tk:new")))
@@ -90,6 +94,9 @@ async def step4(cb: CallbackQuery, state: FSMContext):
     await state.update_data(xid=xid)
     async with session_scope() as s:
         f = await s.get(ExcelFile, xid)
+    if not f or not scope.can(f.uploaded_by):
+        await show(cb, "⚠️ Excel file not found.", kb(nav("tk:new")))
+        return
     names = f.sheets.split("\n")
     buttons = [btn(f"📑 {short(n, 26)}{' (default)' if i == 0 else ''}", f"tk:w:{i}") for i, n in enumerate(names)]
     await show(cb, _h(4, "Select Worksheet"), kb(*grid(buttons), nav("tk:new")))
@@ -102,6 +109,10 @@ async def step5(cb: CallbackQuery, state: FSMContext):
     idx = int(cb.data.split(":")[2])
     async with session_scope() as s:
         f = await s.get(ExcelFile, data["xid"])
+        b = await s.get(TargetBot, data["bid"])
+        if not f or not b or not (scope.can(f.uploaded_by) and scope.can(b.owner_id)):
+            await show(cb, "⚠️ Selection not found. Please start again.", kb(nav("tk:new")))
+            return
         cfgs = (await s.scalars(select(TaskConfiguration).where(
             TaskConfiguration.target_bot_id == data["bid"]).order_by(TaskConfiguration.id))).all()
     await state.update_data(sheet=f.sheets.split("\n")[idx])
@@ -146,6 +157,14 @@ async def _prepare(data: dict) -> dict:
         cfg = await s.get(TaskConfiguration, data.get("cid"))
         busy = await s.scalar(select(TaskSession.id).where(
             TaskSession.session_id == data.get("sid"), TaskSession.status == "running"))
+    if sess and not scope.can(sess.created_by):
+        sess = None
+    if bot and not scope.can(bot.owner_id):
+        bot = None
+    if xf and not scope.can(xf.uploaded_by):
+        xf = None
+    if cfg and (not bot or cfg.target_bot_id != bot.id):
+        cfg = None
     if not sess or sess.status != "connected":
         problems.append("Telegram session is missing or not connected.")
     if not bot:
@@ -242,7 +261,8 @@ async def go(cb: CallbackQuery, state: FSMContext):
 async def tk_active(cb: CallbackQuery):
     async with session_scope() as s:
         tasks = (await s.scalars(select(TaskSession).where(
-            TaskSession.status.in_(("running", "paused", "stopped", "failed")))
+            TaskSession.status.in_(("running", "paused", "stopped", "failed")),
+            scope.visible(TaskSession.created_by))
             .order_by(TaskSession.id.desc()).limit(10))).all()
     text = head("📟", "Active Tasks", "Running, paused or unfinished")
     if not tasks:
@@ -252,7 +272,18 @@ async def tk_active(cb: CallbackQuery):
 
 
 # ---------- monitor + controls ----------
+async def _own_task(cb: CallbackQuery, tid: int) -> bool:
+    async with session_scope() as s:
+        t = await s.get(TaskSession, tid)
+    if t and scope.can(t.created_by):
+        return True
+    await cb.answer("⚠️ Task not found.", show_alert=True)
+    return False
+
+
 async def _show_monitor(cb: CallbackQuery, tid: int):
+    if not await _own_task(cb, tid):
+        return
     r = await render(tid, manager.elapsed(tid))
     if not r:
         await show(cb, "⚠️ Task not found.", kb(nav("tk")))
@@ -269,6 +300,8 @@ async def tm_view(cb: CallbackQuery):
 @router.callback_query(F.data.startswith("tm:pause:"))
 async def tm_pause(cb: CallbackQuery):
     tid = int(cb.data.split(":")[2])
+    if not await _own_task(cb, tid):
+        return
     await manager.pause(tid)
     audit(cb.from_user.id, "task_pause", str(tid))
     await _show_monitor(cb, tid)
@@ -277,6 +310,8 @@ async def tm_pause(cb: CallbackQuery):
 @router.callback_query(F.data.startswith("tm:resume:"))
 async def tm_resume(cb: CallbackQuery):
     tid = int(cb.data.split(":")[2])
+    if not await _own_task(cb, tid):
+        return
     err = await manager.resume(tid, cb.message.chat.id, cb.message.message_id)
     if err:
         await cb.answer(err, show_alert=True)
@@ -288,6 +323,8 @@ async def tm_resume(cb: CallbackQuery):
 @router.callback_query(F.data.startswith("tm:stop:"))
 async def tm_stop(cb: CallbackQuery):
     tid = int(cb.data.split(":")[2])
+    if not await _own_task(cb, tid):
+        return
     await manager.stop(tid)
     audit(cb.from_user.id, "task_stop", str(tid))
     await cb.answer("⏹ Stopping…")
@@ -298,6 +335,8 @@ async def tm_stop(cb: CallbackQuery):
 @router.callback_query(F.data.startswith("tm:retry:"))
 async def tm_retry(cb: CallbackQuery):
     tid = int(cb.data.split(":")[2])
+    if not await _own_task(cb, tid):
+        return
     err = await manager.retry_failed(tid, cb.message.chat.id, cb.message.message_id)
     if err:
         await cb.answer(err, show_alert=True)

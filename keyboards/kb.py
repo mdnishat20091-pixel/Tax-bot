@@ -33,10 +33,10 @@ MENU_ITEMS = [
     ("task", "▶️ Start Task", "tk"),
     ("upload", "📤 Upload Excel", "xl"),
     ("sessions", "📱 Telegram Sessions", "ses"),
-    ("admin", "🤖 Target Bot Settings", "tb"),
+    ("target", "🤖 Target Bot Settings", "tb"),
     ("history", "📜 Task History", "th"),
     ("admin", "👥 Allow Member", "mem"),
-    ("admin", "⚙️ Settings", "st"),
+    ("settings", "⚙️ Settings", "st"),
 ]
 
 

@@ -10,6 +10,7 @@ from keyboards.kb import btn, confirm, grid, kb, nav
 from middleware.auth import RequirePerm
 from models import TaskHistory, TaskResult, TaskSession
 from services.runner import manager
+from utils import scope
 from utils.log import audit
 from utils.ui import STATUS, STATUS_EMOJI, dt, dur, esc, head, short, show
 
@@ -21,7 +22,8 @@ router.callback_query.middleware(RequirePerm("history"))
 @router.callback_query(F.data == "th")
 async def th_list(cb: CallbackQuery):
     async with session_scope() as s:
-        items = (await s.scalars(select(TaskHistory).order_by(TaskHistory.id.desc()).limit(20))).all()
+        items = (await s.scalars(select(TaskHistory).where(scope.visible(TaskHistory.owner_id))
+                                 .order_by(TaskHistory.id.desc()).limit(20))).all()
     text = head("📜", "Task History", "Latest 20 sessions")
     text += "" if items else "No history yet. Finished tasks appear here."
     buttons = [btn(f"{STATUS_EMOJI.get(h.final_status, '•')} #{h.id} · @{h.bot_username} · {h.success_rows}/{h.total_rows}", f"th:v:{h.id}") for h in items]
@@ -31,6 +33,8 @@ async def th_list(cb: CallbackQuery):
 async def _detail(cb: CallbackQuery, hid: int):
     async with session_scope() as s:
         h = await s.get(TaskHistory, hid)
+    if h and not scope.can(h.owner_id):
+        h = None
     if not h:
         await show(cb, "⚠️ History not found.", kb(nav("th")))
         return
@@ -72,6 +76,8 @@ async def th_failed(cb: CallbackQuery):
     hid = int(cb.data.split(":")[2])
     async with session_scope() as s:
         h = await s.get(TaskHistory, hid)
+        if h and not scope.can(h.owner_id):
+            h = None
         rows = (await s.scalars(select(TaskResult).where(
             TaskResult.task_id == h.task_id, TaskResult.status.in_(("failed", "review")))
             .order_by(TaskResult.row_number).limit(26))).all() if h else []
@@ -90,6 +96,8 @@ async def th_export(cb: CallbackQuery):
     hid = int(cb.data.split(":")[2])
     async with session_scope() as s:
         h = await s.get(TaskHistory, hid)
+        if h and not scope.can(h.owner_id):
+            h = None
         rows = (await s.scalars(select(TaskResult).where(TaskResult.task_id == h.task_id)
                                 .order_by(TaskResult.row_number))).all() if h else []
     if not h:
@@ -119,6 +127,9 @@ async def th_del(cb: CallbackQuery):
     hid = int(cb.data.split(":")[2])
     async with session_scope() as s:
         h = await s.get(TaskHistory, hid)
+        if h and not scope.can(h.owner_id):
+            await cb.answer("⚠️ History not found.", show_alert=True)
+            return
         if h:
             if h.task_id in manager.runners:
                 await cb.answer("This task is still running.", show_alert=True)
