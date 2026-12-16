@@ -69,6 +69,8 @@ class TaskConfiguration(Base):
     final_option_label: Mapped[str] = mapped_column(String(128))
     col_a: Mapped[str] = mapped_column(String(3), default="A")
     col_b: Mapped[str] = mapped_column(String(3), default="B")
+    col_c: Mapped[str] = mapped_column(String(3), default="C")  # only used by Tax configurations
+    kind: Mapped[str] = mapped_column(String(10), default="task")  # "task" | "tax"
     success_keywords: Mapped[str] = mapped_column(Text, default="")
     fail_keywords: Mapped[str] = mapped_column(Text, default="")
     review_keywords: Mapped[str] = mapped_column(Text, default="")
@@ -96,6 +98,7 @@ class ExcelRow(Base):
     row_number: Mapped[int] = mapped_column(Integer)
     value_a: Mapped[str] = mapped_column(Text, default="")
     value_b: Mapped[str] = mapped_column(Text, default="")
+    value_c: Mapped[str] = mapped_column(Text, default="")
     is_valid: Mapped[bool] = mapped_column(Boolean, default=True)
     error: Mapped[str] = mapped_column(String(255), default="")
 
@@ -107,6 +110,7 @@ class TaskSession(Base):
     target_bot_id: Mapped[int | None] = mapped_column(ForeignKey("target_bots.id", ondelete="SET NULL"), nullable=True)
     config_id: Mapped[int | None] = mapped_column(ForeignKey("task_configurations.id", ondelete="SET NULL"), nullable=True)
     excel_file_id: Mapped[int | None] = mapped_column(ForeignKey("excel_files.id", ondelete="SET NULL"), nullable=True)
+    kind: Mapped[str] = mapped_column(String(10), default="task")  # "task" | "tax"
     session_label: Mapped[str] = mapped_column(String(128), default="")
     bot_username: Mapped[str] = mapped_column(String(64), default="")
     config_name: Mapped[str] = mapped_column(String(128), default="")
@@ -132,6 +136,7 @@ class TaskResult(Base):
     row_number: Mapped[int] = mapped_column(Integer)
     value_a: Mapped[str] = mapped_column(Text, default="")
     value_b: Mapped[str] = mapped_column(Text, default="")
+    value_c: Mapped[str] = mapped_column(Text, default="")
     # pending | processing | success | failed | review | skipped
     status: Mapped[str] = mapped_column(String(20), default="pending")
     message: Mapped[str] = mapped_column(String(500), default="")
@@ -144,6 +149,7 @@ class TaskHistory(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     task_id: Mapped[int] = mapped_column(ForeignKey("task_sessions.id", ondelete="CASCADE"), unique=True)
     owner_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # who started the task
+    kind: Mapped[str] = mapped_column(String(10), default="task")  # "task" | "tax"
     bot_username: Mapped[str] = mapped_column(String(64), default="")
     session_label: Mapped[str] = mapped_column(String(128), default="")
     excel_name: Mapped[str] = mapped_column(String(255), default="")

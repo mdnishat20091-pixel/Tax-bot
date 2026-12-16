@@ -124,11 +124,12 @@ class TaskRunner:
                     return "completed"
                 res.status = "processing"        # saved BEFORE work → no duplicate processing
                 res_id, row_no, a, b = res.id, res.row_number, res.value_a, res.value_b
+                c3 = res.value_c if cfg.kind == "tax" else None
                 t = await s.get(TaskSession, self.tid)
                 t.current_row = row_no
             kind = None
             try:
-                status, msg, last = await wf.run_row(a, b)
+                status, msg, last = await wf.run_row(a, b, c3)
             except StopRequested:
                 await self._release(res_id, wf.submitted)
                 return "stopped"

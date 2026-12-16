@@ -7,6 +7,7 @@ Configurable workflow engine (runs for ONE Excel row):
   4. tap the Task Type button            (config.task_type_label)
   5. send value from column A (exact)
   6. send value from column B (exact)
+     (Tax only) send value from column C (exact)
   7. tap the final option button         (config.final_option_label)
   8. classify the reply: success / failed / manual review
 
@@ -181,7 +182,7 @@ class Workflow:
                     raise RowOutcome("failed", f"Target bot rejected the input (matched “{k}”)", text)
 
     # ---------- one row ----------
-    async def run_row(self, a: str, b: str):
+    async def run_row(self, a: str, b: str, c3: str | None = None):
         """Returns (status, message, last_response_text)."""
         self.submitted = False
         c = self.cfg
@@ -192,6 +193,8 @@ class Workflow:
             m = await self._tap(c.task_type_label); self._inspect(m)
             m = await self._send(a, "sending the first value"); self._inspect(m, True)
             m = await self._send(b, "sending the second value"); self._inspect(m, True)
+            if c3 is not None:  # Tax: third value
+                m = await self._send(c3, "sending the third value"); self._inspect(m, True)
             self.submitted = True  # from here on a re-run could duplicate a submission
             m = await self._tap(c.final_option_label, settle=3.0)
             self._inspect(m, True)

@@ -260,6 +260,11 @@ async def xl_del(cb: CallbackQuery):
     await show(cb, "✅ Excel file deleted.", kb(nav("xl")))
 
 
+def _cols_text(c) -> str:
+    t = f"1st value → column <b>{c.col_a}</b> · 2nd value → column <b>{c.col_b}</b>"
+    return t + (f" · 3rd value → column <b>{c.col_c}</b>" if c.kind == "tax" else "")
+
+
 @router.callback_query(F.data == "xl:map")
 async def xl_map(cb: CallbackQuery, perms: set):
     async with session_scope() as s:
@@ -268,7 +273,7 @@ async def xl_map(cb: CallbackQuery, perms: set):
             scope.visible(TargetBot.owner_id)).order_by(TaskConfiguration.id))).all()
     text = head("🧭", "Column Mapping", "Which Excel column feeds which input")
     if rows:
-        text += "\n".join(f"⚙️ <b>{esc(c.name)}</b> (@{esc(b.username)})\n   1st value → column <b>{c.col_a}</b> · 2nd value → column <b>{c.col_b}</b>" for c, b in rows)
+        text += "\n".join(f"⚙️ <b>{esc(c.name)}</b> (@{esc(b.username)}){' 🧾 Tax' if c.kind == 'tax' else ''}\n   {_cols_text(c)}" for c, b in rows)
     else:
         text += "No task configurations yet."
     buttons = [btn(f"✏️ {short(c.name, 24)}", f"tc:v:{c.id}") for c, _ in rows] if "target" in perms else []

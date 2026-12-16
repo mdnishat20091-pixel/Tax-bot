@@ -22,12 +22,25 @@ router.callback_query.middleware(RequirePerm("history"))
 @router.callback_query(F.data == "th")
 async def th_list(cb: CallbackQuery):
     async with session_scope() as s:
-        items = (await s.scalars(select(TaskHistory).where(scope.visible(TaskHistory.owner_id))
+        items = (await s.scalars(select(TaskHistory).where(
+            scope.visible(TaskHistory.owner_id), TaskHistory.kind == "task")
                                  .order_by(TaskHistory.id.desc()).limit(20))).all()
     text = head("📜", "Task History", "Latest 20 sessions")
     text += "" if items else "No history yet. Finished tasks appear here."
     buttons = [btn(f"{STATUS_EMOJI.get(h.final_status, '•')} #{h.id} · @{h.bot_username} · {h.success_rows}/{h.total_rows}", f"th:v:{h.id}") for h in items]
     await show(cb, text, kb(*grid(buttons), nav()))
+
+
+@router.callback_query(F.data == "tx:h")
+async def tx_hist_list(cb: CallbackQuery):
+    async with session_scope() as s:
+        items = (await s.scalars(select(TaskHistory).where(
+            scope.visible(TaskHistory.owner_id), TaskHistory.kind == "tax")
+            .order_by(TaskHistory.id.desc()).limit(20))).all()
+    text = head("📜", "Tax History", "Latest 20 sessions")
+    text += "" if items else "No Tax history yet. Finished Tax tasks appear here."
+    buttons = [btn(f"{STATUS_EMOJI.get(h.final_status, '•')} #{h.id} · @{h.bot_username} · {h.success_rows}/{h.total_rows}", f"th:v:{h.id}") for h in items]
+    await show(cb, text, kb(*grid(buttons), nav("tx")))
 
 
 async def _detail(cb: CallbackQuery, hid: int):
@@ -51,7 +64,7 @@ async def _detail(cb: CallbackQuery, hid: int):
     if h.failed_rows + h.review_rows:
         rows.append([btn("🔁 Retry Failed Rows", f"tm:retry:{h.task_id}")])
     rows.append([btn("📟 Open Monitor", f"tm:view:{h.task_id}"), btn("🗑 Delete", f"th:d:{h.id}")])
-    rows.append(nav("th"))
+    rows.append(nav("tx:h" if h.kind == "tax" else "th"))
     await show(cb, text, kb(*rows))
 
 
@@ -105,9 +118,12 @@ async def th_export(cb: CallbackQuery):
         return
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Row", "Value A", "Value B", "Status", "Message", "Attempts", "Processed At"])
+    tax = h.kind == "tax"
+    w.writerow(["Row", "Value A", "Value B"] + (["Value C"] if tax else []) +
+               ["Status", "Message", "Attempts", "Processed At"])
     for r in rows:
-        w.writerow([r.row_number, r.value_a, r.value_b, r.status, r.message, r.attempts, dt(r.processed_at)])
+        w.writerow([r.row_number, r.value_a, r.value_b] + ([r.value_c] if tax else []) +
+                   [r.status, r.message, r.attempts, dt(r.processed_at)])
     data = buf.getvalue().encode("utf-8-sig")  # BOM so Excel shows UTF-8 correctly
     await cb.message.answer_document(
         BufferedInputFile(data, filename=f"task_{h.task_id}_report.csv"),
@@ -125,12 +141,14 @@ async def th_del_ask(cb: CallbackQuery):
 @router.callback_query(F.data.startswith("th:dc:"))
 async def th_del(cb: CallbackQuery):
     hid = int(cb.data.split(":")[2])
+    back = "th"
     async with session_scope() as s:
         h = await s.get(TaskHistory, hid)
         if h and not scope.can(h.owner_id):
             await cb.answer("⚠️ History not found.", show_alert=True)
             return
         if h:
+            back = "tx:h" if h.kind == "tax" else "th"
             if h.task_id in manager.runners:
                 await cb.answer("This task is still running.", show_alert=True)
                 return
@@ -139,4 +157,4 @@ async def th_del(cb: CallbackQuery):
             if t:
                 await s.delete(t)   # results are removed by ON DELETE CASCADE
             audit(cb.from_user.id, "history_delete", f"history={hid}")
-    await show(cb, "✅ History deleted.", kb(nav("th")))
+    await show(cb, "✅ History deleted.", kb(nav(back)))

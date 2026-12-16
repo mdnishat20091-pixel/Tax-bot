@@ -11,7 +11,7 @@ from sqlalchemy import update
 
 import config
 from database import init_db, seed_admins, session_scope
-from handlers import excel, history, members, sessions, settings, start, target, task
+from handlers import excel, history, members, sessions, settings, start, target, task, tax
 from middleware.auth import AuthMiddleware
 from models import ErrorLog, TaskResult, TaskSession
 from services.runner import manager
@@ -60,7 +60,7 @@ async def main() -> None:
     dp.errors.register(on_error)
 
     for r in (start.router, members.router, sessions.router, target.router, excel.router,
-              task.router, history.router, settings.router, start.fallback):
+              task.router, tax.router, history.router, settings.router, start.fallback):
         dp.include_router(r)
 
     await bot.set_my_commands([

@@ -31,6 +31,7 @@ def confirm(yes: str, no: str, yes_text: str = "✅ Yes, confirm", no_text: str 
 
 MENU_ITEMS = [
     ("task", "▶️ Start Task", "tk"),
+    ("task", "🧾 Tax", "tx"),
     ("upload", "📤 Upload Excel", "xl"),
     ("sessions", "📱 Telegram Sessions", "ses"),
     ("target", "🤖 Target Bot Settings", "tb"),

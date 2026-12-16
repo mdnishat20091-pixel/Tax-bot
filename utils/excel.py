@@ -63,3 +63,35 @@ def read_rows(path, sheet: str, col_a: str = "A", col_b: str = "B",
         return rows, stats
     finally:
         wb.close()
+
+
+def read_rows3(path, sheet: str, col_a: str = "A", col_b: str = "B", col_c: str = "C",
+               start_row: int = 1, limit: int | None = None):
+    """Tax version of read_rows: three values per row.
+
+    rows = [(row_number, value_a, value_b, value_c, error_or_None)]
+    """
+    cols = (col_a.upper(), col_b.upper(), col_c.upper())
+    idx = [column_index_from_string(c) - 1 for c in cols]
+    wb = load_workbook(path, read_only=True, data_only=True)
+    rows, stats = [], {"blank": 0, "numeric": 0}
+    try:
+        ws = wb[sheet]
+        for no, row in enumerate(ws.iter_rows(min_row=start_row, values_only=True), start=start_row):
+            raw = [row[i] if len(row) > i else None for i in idx]
+            vals = [_s(v) for v in raw]
+            if all(v.strip() == "" for v in vals):
+                stats["blank"] += 1
+                continue
+            stats["numeric"] += sum(1 for v in raw if isinstance(v, (int, float)) and not isinstance(v, bool))
+            err = None
+            for name, v in zip(cols, vals):
+                if v.strip() == "":
+                    err = f"Empty cell in column {name}"
+                    break
+            rows.append((no, vals[0], vals[1], vals[2], err))
+            if limit and len(rows) >= limit:
+                break
+        return rows, stats
+    finally:
+        wb.close()

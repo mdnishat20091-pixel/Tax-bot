@@ -22,6 +22,7 @@ async def upsert(s, task) -> TaskHistory:
         h = TaskHistory(task_id=task.id)
         s.add(h)
     h.owner_id = task.created_by
+    h.kind = task.kind
     h.bot_username = task.bot_username
     h.session_label = task.session_label
     h.excel_name = task.excel_name

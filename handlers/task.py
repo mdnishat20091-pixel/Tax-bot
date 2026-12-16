@@ -114,7 +114,8 @@ async def step5(cb: CallbackQuery, state: FSMContext):
             await show(cb, "⚠️ Selection not found. Please start again.", kb(nav("tk:new")))
             return
         cfgs = (await s.scalars(select(TaskConfiguration).where(
-            TaskConfiguration.target_bot_id == data["bid"]).order_by(TaskConfiguration.id))).all()
+            TaskConfiguration.target_bot_id == data["bid"], TaskConfiguration.kind == "task")
+            .order_by(TaskConfiguration.id))).all()
     await state.update_data(sheet=f.sheets.split("\n")[idx])
     if not cfgs:
         await show(cb, _h(5, "Select Task Configuration") + "⚠️ This bot has no task configuration yet.",
@@ -163,7 +164,7 @@ async def _prepare(data: dict) -> dict:
         bot = None
     if xf and not scope.can(xf.uploaded_by):
         xf = None
-    if cfg and (not bot or cfg.target_bot_id != bot.id):
+    if cfg and (not bot or cfg.target_bot_id != bot.id or cfg.kind != "task"):
         cfg = None
     if not sess or sess.status != "connected":
         problems.append("Telegram session is missing or not connected.")
@@ -262,7 +263,7 @@ async def tk_active(cb: CallbackQuery):
     async with session_scope() as s:
         tasks = (await s.scalars(select(TaskSession).where(
             TaskSession.status.in_(("running", "paused", "stopped", "failed")),
-            scope.visible(TaskSession.created_by))
+            TaskSession.kind == "task", scope.visible(TaskSession.created_by))
             .order_by(TaskSession.id.desc()).limit(10))).all()
     text = head("📟", "Active Tasks", "Running, paused or unfinished")
     if not tasks:

@@ -14,7 +14,7 @@ async def render(task_id: int, live_seconds: float | None = None):
         c = await hist.counts(s, task_id)
     secs = live_seconds if live_seconds is not None else (t.run_seconds or 0)
     done = c["success"] + c["failed"] + c["review"] + c["skipped"]
-    text = head("📟", "Live Task Monitor")
+    text = head("📟", "Live Tax Monitor" if t.kind == "tax" else "Live Task Monitor")
     text += (
         f"🆔 <b>Task #{t.id}</b>   {STATUS.get(t.status, t.status)}\n"
         f"📱 Session: <b>{esc(t.session_label)}</b>\n"
@@ -43,5 +43,5 @@ def monitor_kb(t, c):
     if t.status not in ("running", "paused") and (c["failed"] + c["review"]) > 0:
         rows.append([btn("🔁 Retry Failed Rows", f"tm:retry:{t.id}")])
     rows.append([btn("🔄 Refresh", f"tm:view:{t.id}"), btn("📜 History", f"th:vt:{t.id}")])
-    rows.append(nav("tk"))
+    rows.append(nav("tx" if t.kind == "tax" else "tk"))
     return kb(*rows)

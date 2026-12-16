@@ -43,6 +43,15 @@ def _add_missing_columns(conn) -> None:
         conn.execute(text("ALTER TABLE target_bots ADD COLUMN owner_id BIGINT"))
     if "owner_id" not in cols("task_history"):
         conn.execute(text("ALTER TABLE task_history ADD COLUMN owner_id BIGINT"))
+    for table, col, ddl in (
+            ("task_configurations", "kind", "VARCHAR(10) NOT NULL DEFAULT 'task'"),
+            ("task_configurations", "col_c", "VARCHAR(3) NOT NULL DEFAULT 'C'"),
+            ("task_sessions", "kind", "VARCHAR(10) NOT NULL DEFAULT 'task'"),
+            ("task_history", "kind", "VARCHAR(10) NOT NULL DEFAULT 'task'"),
+            ("task_results", "value_c", "TEXT NOT NULL DEFAULT ''"),
+            ("excel_rows", "value_c", "TEXT NOT NULL DEFAULT ''")):
+        if col not in cols(table):
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
     conn.execute(text(
         "UPDATE task_history SET owner_id = (SELECT created_by FROM task_sessions "
         "WHERE task_sessions.id = task_history.task_id) WHERE owner_id IS NULL"))

@@ -35,10 +35,15 @@ FIELDS = [
     ("review_keywords", "Manual-Review Keywords", "Comma-separated words that need a <b>human</b> (captcha, OTP …).",
      "captcha,otp,2fa,two-factor,verify you are human,security check"),
 ]
-FMAP = {f[0]: f for f in FIELDS}
 # The add-wizard asks only the first ASKED fields; the rest are saved with their defaults
 # (they can still be changed later with the ✏️ edit buttons).
 ASKED = 6
+# Tax configurations take a third value from Excel column C.
+FIELDS_TAX = FIELDS[:ASKED] + [
+    ("col_c", "Input 3 Column", "Excel column for the <b>third value</b> (example: <code>C</code>).", "C")
+] + FIELDS[ASKED:]
+ASKED_TAX = ASKED + 1
+FMAP = {f[0]: f for f in FIELDS_TAX}
 
 
 class TB(StatesGroup):
@@ -79,7 +84,7 @@ def _value(field: str, raw: str):
         return default, None
     if not raw:
         return None, "Value cannot be empty."
-    if field in ("col_a", "col_b"):
+    if field in ("col_a", "col_b", "col_c"):
         if not re.fullmatch(r"[A-Za-z]{1,3}", raw):
             return None, "Send a column letter such as A, B or AB."
         return raw.upper(), None
@@ -88,9 +93,10 @@ def _value(field: str, raw: str):
     return raw, None
 
 
-def _prompt(i: int, field: str) -> str:
+def _prompt(i: int, field: str, kind: str = "task") -> str:
     _, label, hint, default = FMAP[field]
-    text = head("⚙️", f"New Task Configuration · {i + 1}/{ASKED}", label) + hint
+    asked, title = (ASKED_TAX, "New Tax Configuration") if kind == "tax" else (ASKED, "New Task Configuration")
+    text = head("⚙️", f"{title} · {i + 1}/{asked}", label) + hint
     if default is None:
         text += "\n\n✍️ Send the value."
     else:
@@ -144,7 +150,8 @@ async def _tb_detail(cb: CallbackQuery, bid: int):
         b = await s.get(TargetBot, bid)
         if b and not scope.can(b.owner_id):
             b = None
-        cfgs = (await s.scalars(select(TaskConfiguration).where(TaskConfiguration.target_bot_id == bid)
+        cfgs = (await s.scalars(select(TaskConfiguration).where(
+            TaskConfiguration.target_bot_id == bid, TaskConfiguration.kind == "task")
                                 .order_by(TaskConfiguration.id))).all() if b else []
     if not b:
         await show(cb, "⚠️ Bot not found.", kb(nav("tb")))
@@ -248,40 +255,62 @@ async def tc_add(cb: CallbackQuery, state: FSMContext):
         await cb.answer("⚠️ Bot not found.", show_alert=True)
         return
     await state.set_state(CFG.step)
-    await state.update_data(bid=bid, i=0, vals={})
+    await state.update_data(bid=bid, i=0, vals={}, kind="task")
     await show(cb, _prompt(0, FIELDS[0][0]), kb([btn("✖️ Cancel", f"tb:v:{bid}")]))
+
+
+@router.callback_query(F.data.startswith("tc:addx:"))
+async def tc_add_tax(cb: CallbackQuery, state: FSMContext):
+    bid = int(cb.data.split(":")[2])
+    if not await _bot(bid):
+        await cb.answer("⚠️ Bot not found.", show_alert=True)
+        return
+    await state.set_state(CFG.step)
+    await state.update_data(bid=bid, i=0, vals={}, kind="tax")
+    await show(cb, _prompt(0, FIELDS_TAX[0][0], "tax"), kb([btn("✖️ Cancel", f"tx:cb:{bid}")]))
 
 
 @router.message(StateFilter(CFG.step))
 async def tc_step(m: Message, state: FSMContext):
     data = await state.get_data()
     i, vals, bid = data["i"], data["vals"], data["bid"]
-    field = FIELDS[i][0]
+    kind = data.get("kind", "task")
+    fields, asked = (FIELDS_TAX, ASKED_TAX) if kind == "tax" else (FIELDS, ASKED)
+    back = f"tx:cb:{bid}" if kind == "tax" else f"tb:v:{bid}"
+    field = fields[i][0]
     value, err = _value(field, m.text)
     if err:
         await m.answer(f"⚠️ {err}")
         return
     vals[field] = value
     i += 1
-    if i < ASKED:
+    if i < asked:
         await state.update_data(i=i, vals=vals)
-        await m.answer(_prompt(i, FIELDS[i][0]), reply_markup=kb([btn("✖️ Cancel", f"tb:v:{bid}")]))
+        await m.answer(_prompt(i, fields[i][0], kind), reply_markup=kb([btn("✖️ Cancel", back)]))
         return
-    for f, _l, _h, d in FIELDS[ASKED:]:
+    for f, _l, _h, d in fields[asked:]:
         vals[f] = d
     if not await _bot(bid):
         await state.clear()
         await m.answer("⚠️ Bot not found.")
         return
     async with session_scope() as s:
-        c = TaskConfiguration(target_bot_id=bid, **vals)
+        c = TaskConfiguration(target_bot_id=bid, kind=kind, **vals)
         s.add(c)
         await s.flush()
         cid = c.id
     audit(m.from_user.id, "config_add", vals["name"])
     await state.clear()
-    await m.answer(f"✅ Task configuration <b>{esc(vals['name'])}</b> saved.",
-                   reply_markup=kb([btn("⚙️ Open", f"tc:v:{cid}")], nav(f"tb:v:{bid}")))
+    await m.answer(f"✅ {'Tax' if kind == 'tax' else 'Task'} configuration <b>{esc(vals['name'])}</b> saved.",
+                   reply_markup=kb([btn("⚙️ Open", f"tc:v:{cid}")], nav(back)))
+
+
+def _tail(c) -> str:
+    if c.kind == "tax":
+        return (f"5️⃣ Send column <b>{c.col_a}</b>\n6️⃣ Send column <b>{c.col_b}</b>\n"
+                f"7️⃣ Send column <b>{c.col_c}</b>\n8️⃣ Tap <b>{esc(c.final_option_label)}</b>\n\n")
+    return (f"5️⃣ Send column <b>{c.col_a}</b>\n6️⃣ Send column <b>{c.col_b}</b>\n"
+            f"7️⃣ Tap <b>{esc(c.final_option_label)}</b>\n\n")
 
 
 async def _cfg_detail(cb: CallbackQuery, cid: int):
@@ -294,13 +323,12 @@ async def _cfg_detail(cb: CallbackQuery, cid: int):
             f"<b>Flow</b>\n"
             f"1️⃣ /start\n2️⃣ Tap <b>{esc(c.menu_label)}</b>\n3️⃣ Tap <b>{esc(c.name)}</b>\n"
             f"4️⃣ Tap <b>{esc(c.task_type_label)}</b>\n"
-            f"5️⃣ Send column <b>{c.col_a}</b>\n6️⃣ Send column <b>{c.col_b}</b>\n"
-            f"7️⃣ Tap <b>{esc(c.final_option_label)}</b>\n\n"
+            f"{_tail(c)}"
             f"✅ Success: <code>{esc(c.success_keywords)}</code>\n"
             f"❌ Failure: <code>{esc(c.fail_keywords)}</code>\n"
             f"🔎 Review: <code>{esc(c.review_keywords)}</code>")
-    edits = [btn(f"✏️ {FMAP[f][1]}", f"tc:e:{c.id}:{f}") for f, *_ in FIELDS]
-    await show(cb, text, kb(*grid(edits, 2), [btn("🗑 Delete", f"tc:d:{c.id}")], nav(f"tb:v:{c.target_bot_id}")))
+    edits = [btn(f"✏️ {FMAP[f][1]}", f"tc:e:{c.id}:{f}") for f, *_ in (FIELDS_TAX if c.kind == "tax" else FIELDS)]
+    await show(cb, text, kb(*grid(edits, 2), [btn("🗑 Delete", f"tc:d:{c.id}")], nav(f"tx:cb:{c.target_bot_id}" if c.kind == "tax" else f"tb:v:{c.target_bot_id}")))
 
 
 @router.callback_query(F.data.startswith("tc:v:"))
@@ -367,7 +395,43 @@ async def tc_del(cb: CallbackQuery):
             return
         c = await s.get(TaskConfiguration, cid)
         bid = c.target_bot_id if c else None
+        tax = bool(c and c.kind == "tax")
         if c:
             audit(cb.from_user.id, "config_delete", c.name)
             await s.delete(c)
-    await show(cb, "✅ Configuration deleted.", kb(nav(f"tb:v:{bid}" if bid else "tb")))
+    back = (f"tx:cb:{bid}" if tax else f"tb:v:{bid}") if bid else ("tx:cfg" if tax else "tb")
+    await show(cb, "✅ Configuration deleted.", kb(nav(back)))
+
+
+# ===================== Tax configurations =====================
+@router.callback_query(F.data == "tx:cfg")
+async def tx_cfg_bots(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    async with session_scope() as s:
+        bots = (await s.scalars(select(TargetBot).where(scope.visible(TargetBot.owner_id))
+                                .order_by(TargetBot.id))).all()
+    text = head("⚙️", "Tax Configurations", "Choose a target bot")
+    if not bots:
+        text += "No target bots yet. Add one in Target Bot Settings first."
+    buttons = [btn(f"🤖 @{b.username}", f"tx:cb:{b.id}") for b in bots]
+    await show(cb, text, kb([btn("🤖 Target Bot Settings", "tb")] if not bots else [], *grid(buttons), nav("tx")))
+
+
+@router.callback_query(F.data.startswith("tx:cb:"))
+async def tx_cfg_list(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    bid = int(cb.data.split(":")[2])
+    async with session_scope() as s:
+        b = await s.get(TargetBot, bid)
+        if b and not scope.can(b.owner_id):
+            b = None
+        cfgs = (await s.scalars(select(TaskConfiguration).where(
+            TaskConfiguration.target_bot_id == bid, TaskConfiguration.kind == "tax")
+            .order_by(TaskConfiguration.id))).all() if b else []
+    if not b:
+        await show(cb, "⚠️ Bot not found.", kb(nav("tx:cfg")))
+        return
+    text = head("🧾", f"Tax · @{b.username}", f"{len(cfgs)} configuration(s)")
+    text += "Each Tax configuration reads columns A, B and C of the Excel sheet." if cfgs else "No Tax configuration yet. Add one 👇"
+    buttons = [btn(f"⚙️ {c.name}", f"tc:v:{c.id}") for c in cfgs]
+    await show(cb, text, kb([btn("➕ Add Tax Configuration", f"tc:addx:{bid}")], *grid(buttons), nav("tx:cfg")))
