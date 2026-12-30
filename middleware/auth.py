@@ -25,7 +25,7 @@ class AuthMiddleware(BaseMiddleware):
             else:
                 m = await s.scalar(select(Member).where(Member.user_id == user.id))
                 if m and m.is_enabled:
-                    perms = ({p for p in m.permissions.split(",") if p} - {"admin"}) | {"target", "settings"}
+                    perms = ALL_PERMS - {"admin"}  # every enabled member gets every feature except Allow Member
                     m.last_active_at = utcnow()
                     m.activity_count = (m.activity_count or 0) + 1
         if not perms:
