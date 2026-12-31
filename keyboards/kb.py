@@ -30,6 +30,7 @@ def confirm(yes: str, no: str, yes_text: str = "✅ Yes, confirm", no_text: str 
 
 
 MENU_ITEMS = [
+    ("wallet", "💰 Wallet & Plans", "wl"),
     ("task", "▶️ Start Task", "tk"),
     ("task", "🧾 Tax", "tx"),
     ("upload", "📤 Upload Excel", "xl"),
@@ -37,10 +38,11 @@ MENU_ITEMS = [
     ("target", "🤖 Target Bot Settings", "tb"),
     ("history", "📜 Task History", "th"),
     ("admin", "👥 Allow Member", "mem"),
+    ("admin", "💳 Plans & Deposits", "pa"),
     ("settings", "⚙️ Settings", "st"),
 ]
 
 
 def main_menu(perms: set):
     buttons = [btn(t, c) for p, t, c in MENU_ITEMS if p in perms]
-    return kb(*grid(buttons, 2))
+    return kb(*grid(buttons, 2), [btn("❓ How to use", "gd:0")])

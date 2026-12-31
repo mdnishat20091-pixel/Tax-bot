@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 import config
 from database import session_scope
-from models import Admin, Member, utcnow
+from models import Admin, Member, WalletUser, utcnow
 from utils import scope
 
 ALL_PERMS = {"admin", "upload", "sessions", "task", "history", "target", "settings"}
@@ -28,6 +28,12 @@ class AuthMiddleware(BaseMiddleware):
                     perms = ALL_PERMS - {"admin"}  # every enabled member gets every feature except Allow Member
                     m.last_active_at = utcnow()
                     m.activity_count = (m.activity_count or 0) + 1
+                else:
+                    # everyone else: wallet only, plus every feature while a plan is active
+                    perms = {"wallet"}
+                    wu = await s.scalar(select(WalletUser).where(WalletUser.user_id == user.id))
+                    if wu and wu.plan_expires_at and wu.plan_expires_at > utcnow():
+                        perms |= ALL_PERMS - {"admin"}
         if not perms:
             text = f"⛔ <b>Access denied</b>\nYou are not authorized to use this bot.\nYour ID: <code>{user.id}</code>"
             if isinstance(event, CallbackQuery):

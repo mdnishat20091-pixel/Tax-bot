@@ -1,8 +1,9 @@
 """SQLAlchemy models — 11 tables with foreign keys."""
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from sqlalchemy import (BigInteger, Boolean, DateTime, Float, ForeignKey, Index,
-                        Integer, String, Text, UniqueConstraint)
+                        Integer, Numeric, String, Text, UniqueConstraint)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -171,4 +172,63 @@ class ErrorLog(Base):
     task_id: Mapped[int | None] = mapped_column(ForeignKey("task_sessions.id", ondelete="SET NULL"), nullable=True)
     kind: Mapped[str] = mapped_column(String(50))
     message: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# ---------------- wallet, deposits and plans ----------------
+class Plan(Base):
+    __tablename__ = "plans"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64))
+    days: Mapped[int] = mapped_column(Integer)
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class WalletUser(Base):
+    __tablename__ = "wallet_users"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    username: Mapped[str] = mapped_column(String(64), default="")
+    full_name: Mapped[str] = mapped_column(String(128), default="")
+    balance: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
+    plan_name: Mapped[str] = mapped_column(String(64), default="")
+    plan_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    notified_expiring: Mapped[bool] = mapped_column(Boolean, default=False)
+    notified_expired: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PaymentMethod(Base):
+    __tablename__ = "payment_methods"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64))
+    details: Mapped[str] = mapped_column(Text, default="")  # where to send money + instructions
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Deposit(Base):
+    __tablename__ = "deposits"
+    __table_args__ = (Index("ix_deposits_user", "user_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    method_name: Mapped[str] = mapped_column(String(64), default="")
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    trx_id: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(12), default="pending")  # pending | approved | rejected
+    decided_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class WalletTx(Base):
+    __tablename__ = "wallet_txs"
+    __table_args__ = (Index("ix_wallet_txs_user", "user_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger)
+    kind: Mapped[str] = mapped_column(String(16))  # deposit | plan | adjust | grant
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))  # signed
+    balance_after: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    note: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

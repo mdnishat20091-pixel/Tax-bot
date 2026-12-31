@@ -11,10 +11,12 @@ from sqlalchemy import update
 
 import config
 from database import init_db, seed_admins, session_scope
-from handlers import excel, history, members, sessions, settings, start, target, task, tax
+from handlers import (excel, guide, history, members, plans_admin, sessions, settings, start, target,
+                      task, tax, wallet)
 from middleware.auth import AuthMiddleware
 from models import ErrorLog, TaskResult, TaskSession
 from services.runner import manager
+from services.wallet import plan_watcher
 from utils.log import setup_logging
 
 log = logging.getLogger("main")
@@ -59,15 +61,18 @@ async def main() -> None:
     dp.callback_query.outer_middleware(AuthMiddleware())
     dp.errors.register(on_error)
 
-    for r in (start.router, members.router, sessions.router, target.router, excel.router,
-              task.router, tax.router, history.router, settings.router, start.fallback):
+    for r in (start.router, guide.router, members.router, sessions.router, target.router, excel.router,
+              task.router, tax.router, history.router, settings.router, wallet.router, plans_admin.router,
+              start.fallback):
         dp.include_router(r)
 
     await bot.set_my_commands([
         BotCommand(command="start", description="Open main menu"),
         BotCommand(command="menu", description="Open main menu"),
+        BotCommand(command="help", description="How to use the bot"),
         BotCommand(command="cancel", description="Cancel current action"),
     ])
+    watcher = asyncio.create_task(plan_watcher(bot))  # plan expiry notices / pausing
     log.info("Bot started")
     await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
 
