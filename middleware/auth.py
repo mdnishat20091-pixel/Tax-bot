@@ -55,8 +55,16 @@ class RequirePerm(BaseMiddleware):
     async def __call__(self, handler, event, data):
         if self.perm in data.get("perms", set()):
             return await handler(event, data)
-        if isinstance(event, CallbackQuery):
-            await event.answer("⛔ You don't have permission for this.", show_alert=True)
+        text = "⛔ You don't have permission for this."
+        if config.REPLY_UI:  # the keyboard may be out of date (e.g. a plan ended): send the current menu
+            from keyboards.kb import main_menu
+            target = event.message if isinstance(event, CallbackQuery) else event
+            if target is not None:
+                await target.answer(text, reply_markup=main_menu(data.get("perms", set())))
+            if isinstance(event, CallbackQuery):
+                await event.answer()
+        elif isinstance(event, CallbackQuery):
+            await event.answer(text, show_alert=True)
         elif isinstance(event, Message):
-            await event.answer("⛔ You don't have permission for this.")
+            await event.answer(text)
         return None

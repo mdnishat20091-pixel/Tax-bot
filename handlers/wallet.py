@@ -10,10 +10,11 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy import func, select
 
 from database import session_scope
-from keyboards.kb import btn, grid, kb, nav
-from middleware.auth import RequirePerm
+from keyboards.kb import btn, grid, kb, main_menu, nav
+from middleware.auth import ALL_PERMS, RequirePerm
 from models import Deposit, PaymentMethod, Plan, WalletTx, utcnow
 from services import wallet as svc
+from utils import replyui
 from utils.money import money, parse_amount, signed
 from utils.ui import dt, esc, head, show
 
@@ -148,7 +149,8 @@ async def dep_trx(m: Message, state: FSMContext):
     markup = kb([btn("✅ Approve", f"pa:da:{did}"), btn("❌ Reject", f"pa:dr:{did}")])
     for aid in await svc.admin_ids():
         try:
-            await m.bot.send_message(aid, text, reply_markup=markup)
+            with replyui.keep_inline():  # a notification must not replace the admin's keyboard
+                await m.bot.send_message(aid, text, reply_markup=markup)
         except Exception:
             pass
 
@@ -191,7 +193,10 @@ async def plan_confirm(cb: CallbackQuery):
 @router.callback_query(F.data.startswith("wl:pc:"))
 async def plan_buy(cb: CallbackQuery):
     ok, msg = await svc.buy_plan(cb.from_user.id, int(cb.data.split(":")[2]))
-    await show(cb, head("✅" if ok else "⚠️", "Buy Plan") + msg, kb([btn("💰 Wallet", "wl")], nav()))
+    if ok:  # the plan unlocks every feature: show the full menu right away
+        await show(cb, head("✅", "Buy Plan") + msg, main_menu((ALL_PERMS - {"admin"}) | {"wallet"}))
+    else:
+        await show(cb, head("⚠️", "Buy Plan") + msg, kb([btn("💰 Wallet", "wl")], nav()))
 
 
 # ---------------- history ----------------

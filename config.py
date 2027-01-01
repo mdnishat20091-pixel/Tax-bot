@@ -30,6 +30,8 @@ ADMIN_IDS = {
     int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x
 }
 
+# 1 = every button is the keyboard under the chat; set REPLY_UI=0 to go back to buttons under messages
+REPLY_UI = os.getenv("REPLY_UI", "1") != "0"
 MAX_FILE_MB = int(os.getenv("MAX_FILE_MB", "5"))
 STEP_TIMEOUT = int(os.getenv("STEP_TIMEOUT", "30"))
 STEP_DELAY = float(os.getenv("STEP_DELAY", "1.0"))

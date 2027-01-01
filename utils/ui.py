@@ -4,6 +4,8 @@ import html
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery
 
+import config
+
 HR = "▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬"
 
 STATUS = {
@@ -50,14 +52,28 @@ def short(v, n: int = 22) -> str:
     return v if len(v) <= n else v[: n - 1] + "…"
 
 
-async def show(ev, text: str, markup=None) -> None:
-    """Edit the current screen in place (callback) or send a new one (message)."""
+async def show(ev, text: str, markup=None):
+    """Show a screen and return the message that holds it.
+
+    Reply-keyboard mode: always a new message (its buttons become the keyboard under the chat).
+    Inline mode: edit the current message in place (callback) or send a new one (message).
+    """
+    if config.REPLY_UI:
+        if isinstance(ev, CallbackQuery):
+            if hasattr(ev.message, "answer"):
+                msg = await ev.message.answer(text, reply_markup=markup)
+            else:  # a very old message the bot can no longer access
+                msg = await ev.bot.send_message(ev.from_user.id, text, reply_markup=markup)
+            await ev.answer()
+            return msg
+        return await ev.answer(text, reply_markup=markup)
     if isinstance(ev, CallbackQuery):
+        msg = ev.message
         try:
             await ev.message.edit_text(text, reply_markup=markup)
         except TelegramBadRequest as e:
             if "not modified" not in str(e).lower():
-                await ev.message.answer(text, reply_markup=markup)
+                msg = await ev.message.answer(text, reply_markup=markup)
         await ev.answer()
-    else:
-        await ev.answer(text, reply_markup=markup)
+        return msg
+    return await ev.answer(text, reply_markup=markup)

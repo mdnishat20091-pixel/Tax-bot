@@ -11,12 +11,13 @@ from sqlalchemy import update
 
 import config
 from database import init_db, seed_admins, session_scope
-from handlers import (excel, guide, history, members, plans_admin, sessions, settings, start, target,
-                      task, tax, wallet)
+from handlers import (excel, guide, history, members, plans_admin, sessions, settings, start, taps,
+                      target, task, tax, wallet)
 from middleware.auth import AuthMiddleware
 from models import ErrorLog, TaskResult, TaskSession
 from services.runner import manager
 from services.wallet import plan_watcher
+from utils import replyui
 from utils.log import setup_logging
 
 log = logging.getLogger("main")
@@ -56,12 +57,15 @@ async def main() -> None:
 
     bot = Bot(config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     manager.bot = bot
+    if config.REPLY_UI:  # every inline keyboard the bot sends becomes the keyboard under the chat
+        bot.session.middleware(replyui.ReplyUIMiddleware())
     dp = Dispatcher(storage=MemoryStorage())
+    replyui.DP = dp
     dp.message.outer_middleware(AuthMiddleware())
     dp.callback_query.outer_middleware(AuthMiddleware())
     dp.errors.register(on_error)
 
-    for r in (start.router, guide.router, members.router, sessions.router, target.router, excel.router,
+    for r in (taps.router, start.router, guide.router, members.router, sessions.router, target.router, excel.router,
               task.router, tax.router, history.router, settings.router, wallet.router, plans_admin.router,
               start.fallback):
         dp.include_router(r)

@@ -214,8 +214,9 @@ class TaskRunner:
     async def _edit(self, text: str, markup) -> None:
         if self.message_id is None:
             return
-        await self.mgr.bot.edit_message_text(text, chat_id=self.chat_id,
-                                             message_id=self.message_id, reply_markup=markup)
+        # reply-keyboard mode: the controls are in the keyboard under the chat, so this stays a plain edit
+        await self.mgr.bot.edit_message_text(text, chat_id=self.chat_id, message_id=self.message_id,
+                                             reply_markup=None if config.REPLY_UI else markup)
 
     async def _monitor(self) -> None:
         last = None

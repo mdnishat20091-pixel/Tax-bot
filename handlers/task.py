@@ -249,12 +249,13 @@ async def go(cb: CallbackQuery, state: FSMContext):
         tid = t.id
     await state.clear()
     audit(cb.from_user.id, "task_start", f"task={tid} rows={len(p['rows'])}")
-    err = await manager.start(tid, cb.message.chat.id, cb.message.message_id)
+    err = await manager.start(tid, cb.message.chat.id, None)  # live updates attach to the monitor below
     if err:
         await show(cb, f"❌ {esc(err)}", kb(nav("tk")))
         return
     text, markup = await render(tid, 0)
-    await show(cb, text, markup)
+    msg = await show(cb, text, markup)
+    manager.attach(tid, msg.chat.id, msg.message_id)
 
 
 # ---------- active tasks ----------
@@ -289,8 +290,8 @@ async def _show_monitor(cb: CallbackQuery, tid: int):
     if not r:
         await show(cb, "⚠️ Task not found.", kb(nav("tk")))
         return
-    manager.attach(tid, cb.message.chat.id, cb.message.message_id)
-    await show(cb, *r)
+    msg = await show(cb, *r)
+    manager.attach(tid, msg.chat.id, msg.message_id)
 
 
 @router.callback_query(F.data.startswith("tm:view:"))
@@ -313,7 +314,7 @@ async def tm_resume(cb: CallbackQuery):
     tid = int(cb.data.split(":")[2])
     if not await _own_task(cb, tid):
         return
-    err = await manager.resume(tid, cb.message.chat.id, cb.message.message_id)
+    err = await manager.resume(tid, cb.message.chat.id, None)
     if err:
         await cb.answer(err, show_alert=True)
         return
@@ -338,7 +339,7 @@ async def tm_retry(cb: CallbackQuery):
     tid = int(cb.data.split(":")[2])
     if not await _own_task(cb, tid):
         return
-    err = await manager.retry_failed(tid, cb.message.chat.id, cb.message.message_id)
+    err = await manager.retry_failed(tid, cb.message.chat.id, None)
     if err:
         await cb.answer(err, show_alert=True)
         return

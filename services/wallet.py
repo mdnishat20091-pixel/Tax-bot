@@ -8,9 +8,10 @@ from sqlalchemy import select
 
 import config
 from database import session_scope
-from keyboards.kb import btn, kb
+from keyboards.kb import btn, kb, main_menu
 from models import Admin, Plan, TaskSession, WalletTx, WalletUser, utcnow
 from services.runner import manager
+from utils import replyui
 from utils.money import money
 from utils.ui import dt, esc
 
@@ -122,9 +123,13 @@ async def pause_user_tasks(user_id: int) -> None:
             log.exception("could not pause task %s", tid)
 
 
-async def _notify(bot, uid: int, text: str) -> None:
+async def _notify(bot, uid: int, text: str, expired: bool = False) -> None:
     try:
-        await bot.send_message(uid, text, reply_markup=kb([btn("💰 Wallet & Plans", "wl")]))
+        if expired:  # the plan ended: put the wallet-only menu under the chat
+            await bot.send_message(uid, text, reply_markup=main_menu({"wallet"}))
+        else:
+            with replyui.keep_inline():
+                await bot.send_message(uid, text, reply_markup=kb([btn("💰 Wallet & Plans", "wl")]))
     except Exception:
         pass  # the user blocked the bot or never opened it
 
@@ -152,7 +157,7 @@ async def _tick(bot) -> None:
     for uid, name in gone:
         await pause_user_tasks(uid)
         await _notify(bot, uid, f"⌛ Your plan <b>{esc(name)}</b> has expired. Running tasks were paused. "
-                                "Buy a plan to continue.")
+                                "Buy a plan to continue.", expired=True)
 
 
 async def plan_watcher(bot) -> None:

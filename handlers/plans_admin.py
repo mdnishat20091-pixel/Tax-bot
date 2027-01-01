@@ -9,10 +9,11 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy import func, select
 
 from database import session_scope
-from keyboards.kb import btn, confirm, grid, kb, nav
-from middleware.auth import RequirePerm
+from keyboards.kb import btn, confirm, grid, kb, main_menu, nav
+from middleware.auth import ALL_PERMS, RequirePerm
 from models import Deposit, PaymentMethod, Plan, WalletTx, WalletUser, utcnow
 from services import wallet as svc
+from utils import replyui
 from utils.money import money, parse_amount, signed
 from utils.ui import dt, esc, head, short, show
 
@@ -50,7 +51,8 @@ class BalAdj(StatesGroup):
 
 async def _tell(bot, uid: int, text: str) -> None:
     try:
-        await bot.send_message(uid, text, reply_markup=kb([btn("💰 Wallet & Plans", "wl")]))
+        with replyui.keep_inline():  # a notification must not replace the user's keyboard
+            await bot.send_message(uid, text, reply_markup=kb([btn("💰 Wallet & Plans", "wl")]))
     except Exception:
         pass
 
@@ -420,7 +422,11 @@ async def us_give_plan(cb: CallbackQuery):
     if not ok:
         await show(cb, msg, kb(nav(f"pa:uv:{uid}")))
         return
-    await _tell(cb.bot, int(uid), head("🎁", "Plan activated") + esc(msg))
+    try:  # tell the user and unlock their keyboard
+        await cb.bot.send_message(int(uid), head("🎁", "Plan activated") + esc(msg),
+                                  reply_markup=main_menu((ALL_PERMS - {"admin"}) | {"wallet"}))
+    except Exception:
+        pass
     await _user_screen(cb, int(uid), "✅ Plan given.\n\n")
 
 

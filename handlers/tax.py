@@ -256,12 +256,13 @@ async def go(cb: CallbackQuery, state: FSMContext):
         tid = t.id
     await state.clear()
     audit(cb.from_user.id, "tax_start", f"task={tid} rows={len(p['rows'])}")
-    err = await manager.start(tid, cb.message.chat.id, cb.message.message_id)
+    err = await manager.start(tid, cb.message.chat.id, None)  # live updates attach to the monitor below
     if err:
         await show(cb, f"❌ {esc(err)}", kb(nav("tx")))
         return
     text, markup = await render(tid, 0)
-    await show(cb, text, markup)
+    msg = await show(cb, text, markup)
+    manager.attach(tid, msg.chat.id, msg.message_id)
 
 
 # ---------- active tasks ----------
